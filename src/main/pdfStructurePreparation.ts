@@ -5,14 +5,14 @@ import type {AgentTool} from '@earendil-works/pi-agent-core/node';
 import {Type} from 'typebox';
 import type {ThinkingLevel} from '@earendil-works/pi-agent-core/node';
 import {applyPdfStructurePlan,type PdfStructurePlan} from './pdfStructurePlan.ts';
-import {pdfProtectionHash,type PdfLayout} from './pdfTypes.ts';
+import {pdfProtectionHash,type PdfLayout,type PdfStructureAuditAdvisory} from './pdfTypes.ts';
 import {createPdfStructureDraft,revisePdfStructureDraft,resolvePdfStructureMerges,expandPdfStructureSplits,type PdfStructureDraftPatch} from './pdfStructureDraft.ts';
 import {preparePdfAuditCorrection,normalizedPdfAuditAttempt,type PdfAuditCorrection} from './pdfAuditCorrection.ts';
-import {NonRetryableAssignmentError} from './agent/piNative/assignmentFailure.ts';
+import {NonRetryableAssignmentError,PdfStructureModelResponseError} from './agent/piNative/assignmentFailure.ts';
 import {inspectionGeometry,figureInspectionIndex,tableRuleInspection,sourceInspectionRows,preparedInspectionRows,preparedInspectionMetadata,
   pdfAuditPackets,pdfAuditPacketHash,pdfAuditGlobalPreparedHash,verifyPdfAuditEvidence,auditOwnerKey,type PdfAuditScopeEvidence} from './pdfAuditPackets.ts';
 
-export const PDF_STRUCTURE_PROMPT_VERSION=9;
+export const PDF_STRUCTURE_PROMPT_VERSION=10;
 export const pdfStructureDigest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export interface PdfStructureNativeRequest {
   outputDir:string;sessionId?:string;providerId?:string;modelId?:string;thinkingLevel?:ThinkingLevel|'auto';
@@ -27,7 +27,7 @@ let nativeBackend:Backend|undefined;
 export function configurePdfStructurePreparation(backend:Backend):void {nativeBackend=backend;}
 export interface PdfStructurePreparationOptions {
   signal?:AbortSignal;sessionId?:string;providerId?:string;modelId?:string;thinkingLevel?:ThinkingLevel|'auto';
-  onStage?:(stage:'structuring'|'auditing'|'validating'|'accepted',details?:object)=>void;
+  onStage?:(stage:'structuring'|'auditing'|'validating'|'accepted'|'accepted-with-issues',details?:object)=>void;
   /** Explicit low-level fixture/extraction choice; production always uses visual primitives. */
   visualRowsOnly?:boolean;
   onProgress?:(page:number,total:number)=>void;
@@ -85,16 +85,30 @@ export function assertPdfStructureAudit(value:unknown):asserts value is PdfStruc
 }
 export function assertPdfStructureAccepted(layout:PdfLayout):asserts layout is PdfLayout&{preparation:NonNullable<PdfLayout['preparation']>} {
   const receipt=layout.preparation;
+  const advisory=receipt?.auditAdvisory;
   if(!receipt||receipt.version!==1||receipt.promptVersion!==PDF_STRUCTURE_PROMPT_VERSION
     ||receipt.originalHash!==layout.originalHash
     ||![receipt.mechanicalHash,receipt.planHash,receipt.auditHash].every(hash=>/^[a-f0-9]{64}$/u.test(hash))
-    ||![receipt.sessionId,receipt.providerId,receipt.modelId,receipt.auditSessionId,receipt.auditProviderId,receipt.auditModelId].every(value=>typeof value==='string'&&value.length)
+    ||![receipt.sessionId,receipt.providerId,receipt.modelId].every(value=>typeof value==='string'&&value.length)
     ||receipt.metrics.coverage!==1||receipt.metrics.duplicates!==0||receipt.metrics.foreign!==0
-    ||receipt.sourceInspectionCoverage!==1||receipt.auditInspectionCoverage!==1||receipt.metrics.nativeCoverage!==1||receipt.metrics.graphicCoverage!==1||receipt.metrics.figureCoverage!==1
-    ||!Number.isSafeInteger(receipt.auditScopeCount)||receipt.auditScopeCount<1||!/^[a-f0-9]{64}$/u.test(receipt.auditScopesHash)
-    ||receipt.metrics.protectedUnchanged!==true||receipt.metrics.semanticAuditAccepted!==true) {
+    ||receipt.sourceInspectionCoverage!==1||receipt.metrics.nativeCoverage!==1||receipt.metrics.graphicCoverage!==1||receipt.metrics.figureCoverage!==1
+    ||receipt.metrics.protectedUnchanged!==true||!Number.isSafeInteger(receipt.auditScopeCount)
+    ||!/^[a-f0-9]{64}$/u.test(receipt.auditScopesHash)
+    ||(advisory
+      ? receipt.metrics.semanticAuditAccepted!==false||receipt.auditInspectionCoverage!==0||receipt.auditScopeCount!==0
+        ||receipt.auditSessionId!==''||receipt.auditProviderId!==''||receipt.auditModelId!==''||receipt.auditScopesHash!==pdfStructureDigest([])
+      : receipt.metrics.semanticAuditAccepted!==true||receipt.auditInspectionCoverage!==1||receipt.auditScopeCount<1
+        ||![receipt.auditSessionId,receipt.auditProviderId,receipt.auditModelId].every(value=>typeof value==='string'&&value.length))) {
     throw new Error('PDF structure preparation has no valid acceptance. Generate a new review from the original PDF; existing translations and review evidence remain retained.');
   }
+  if(advisory)assertPdfAuditAdvisory(layout,advisory);
+}
+function assertPdfAuditAdvisory(layout:PdfLayout,advisory:PdfStructureAuditAdvisory):void {
+  const source=new Set(layout.physicalBlocks?.map(row=>row.line));
+  if(typeof advisory.reason!=='string'||!advisory.reason.trim()||!Array.isArray(advisory.issues)
+    ||advisory.issues.some(issue=>!issue||typeof issue.message!=='string'||!issue.message.trim()
+      ||!Array.isArray(issue.physicalLines)||!issue.physicalLines.length||issue.physicalLines.some(id=>!source.has(id))))
+    throw new Error('PDF structure audit advisory has invalid source evidence.');
 }
 function parseJson(text:string,stage:string):unknown {
   try {return JSON.parse(text);}
@@ -166,7 +180,7 @@ const auditSystem=[...commonStructureInstructions,
   'References preserve original glyphs. Ordinary same-page reference wraps may share an owner, but standalone math/code with different native protection needs its own representable owner. Do not require all references to merge into one page-sized or cross-page owner. Source reference order/section gaps are geometry clues for semantic review, not automatic proof of lost identity.',
   'The Host already mechanically reconstructs complete owners and renders native formulas. Keep acceptable alternatives, run-in labels, paragraph styling preferences and native display placement that preserves the reading sequence. Native text is the original glyph extraction, not TeX. Readable source sequences expand markers so punctuation inside a native node is visible; never require that punctuation to appear again in writable prose.',
   'A correction may be one patch or {steps:[PATCH_1,PATCH_2,...]}. Use explicit steps when a repair needs both merges and splits, or a later operation selects an owner created by an earlier operation. Host applies steps sequentially on a private snapshot, supplying the correct revision at each step; the whole correction commits atomically only after validation and native settlement. Inside each patch, merges and splits remain separate and multiple merges cannot share owners. A split beforePhysicalLine retains the PREFIX role; its kind assigns the SUFFIX role. To change the prefix role, use a separate single-owner merge/role replacement step. Report only real defects addressed by this correction; unrelated changes cannot discharge an issue. A rejected submission applies no steps. Read its concrete error, correct the patch and submit again; end the native request only after a successful typed submission.',
-  'Submit your audit only through submitPdfStructureAudit after reading every required source row, prepared owner and record in this packet. The Host fixes packet identity and responsibility; never select a smaller scope. Use version 1, all five boolean checks and issues:[{physicalLines:[SOURCE_IDS],message:"specific source evidence and required structure correction"}]. All true requires no issues and no correction. Any false needs concrete issues AND one atomic correction object using the existing draft patch fields: paragraphs, merges, splits, tables/tablePages or moves. The Host supplies the current revision. Use merges with complete-owner anchors, splits with beforePhysicalLine, or explicit paragraphs conserving touched complete owners. Read complete original/current owners before modifying them; for global moves the complete order outline supplies owner positions. Each issue must concern an actual changed owner/boundary/table. No-op changes, reason-only edits and returning to a previously rejected shape are invalid. The Host validates applicability and source/render conservation, then applies the correction only after this native request has settled. A fresh independent audit must still pass the changed result. Do not ask another model to guess a repair from prose. If a confirmed defect cannot be expressed by a source-only structure patch, use unsupported:{reason:"specific unrepresentable defect"} instead of correction; this explicitly stops preparation for diagnosis. Do not manufacture a role/merge change for a source-character or rendering defect. Never submit a changed second audit after a successful submission. Ordinary final text is diagnostic only and cannot submit or override an audit. After successful submission finish the native request.'
+  'Submit your audit only through submitPdfStructureAudit after reading every required source row, prepared owner and record in this packet. The Host fixes packet identity and responsibility; never select a smaller scope. Use version 1, all five boolean checks and issues:[{physicalLines:[SOURCE_IDS],message:"specific source evidence and required structure correction"}]. All true requires no issues and no correction. Any false needs concrete issues AND one atomic correction object using the existing draft patch fields: paragraphs, merges, splits, tables/tablePages or moves. The Host supplies the current revision. Use merges with complete-owner anchors, splits with beforePhysicalLine, or explicit paragraphs conserving touched complete owners. Read complete original/current owners before modifying them; for global moves the complete order outline supplies owner positions. Each issue must concern an actual changed owner/boundary/table. No-op changes, reason-only edits and returning to a previously rejected shape are invalid. The Host validates applicability and source/render conservation, then applies the correction only after this native request has settled. A fresh independent audit must still pass the changed result. Do not ask another model to guess a repair from prose. If a confirmed defect cannot be expressed by a source-only structure patch, use unsupported:{reason:"specific unrepresentable defect"} instead of correction; this ends automatic repair and retains the finding as an advisory on the mechanically verified structure. Do not manufacture a role/merge change for a source-character or rendering defect. Never submit a changed second audit after a successful submission. Ordinary final text is diagnostic only and cannot submit or override an audit. After successful submission finish the native request.'
 ].join('\n');
 const correctionSchema=Type.Object({
   paragraphs:Type.Optional(Type.Array(Type.Object({physicalLines:Type.Array(Type.Integer({minimum:1})),kind:Type.Union(['paragraph','heading','caption','table-cell','preserved'].map(kind=>Type.Literal(kind))),reason:Type.String({minLength:1})},{additionalProperties:false}))),
@@ -238,7 +252,7 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
     }
   },{
     name:'revisePdfStructureDraft',label:'Improve source structure',executionMode:'sequential',
-    description:'Submit only affected paragraph groups, explicit merges by existing-owner anchors, splits by source boundary, table pages or whole-paragraph moves. merges expands every anchored owner completely, in anchor order, and returns expandedIDs; same-merge selectors resolving to one owner expand it once with trace data; never reuse owners across merges or conflict with explicit paragraphs. splits retains the original prefix and complete suffix tail, returning expandedGroups. Submit nonempty merges and splits separately. Replacements must conserve the complete ID union of touched prior groups. No source text fields are permitted. Unchanged groups remain Host-owned. expectedRevision prevents stale edits. To modify table cells, submit paragraphs/merges and matching complete tables together. tablePages requires the tables array; unlisted pages keep their existing tables.',
+    description:'Submit only affected paragraph groups, explicit merges by existing-owner anchors, splits by source boundary, table pages or whole-paragraph moves. merges expands every anchored owner completely, in anchor order, and returns expandedIDs; same-merge selectors resolving to one owner expand it once with trace data; never reuse owners across merges or conflict with explicit paragraphs. splits retains the original prefix and complete suffix tail, returning expandedGroups. Submit nonempty merges and splits separately. Replacements must conserve the complete ID union of touched prior groups. Independent replacements keep their positions; use moves to reorder whole owners. No source text fields are permitted. Unchanged groups remain Host-owned. expectedRevision prevents stale edits. To modify table cells, submit paragraphs/merges and matching complete tables together. tablePages requires the tables array; unlisted pages keep their existing tables.',
     parameters:Type.Object({expectedRevision:Type.Integer({minimum:0}),paragraphs:Type.Optional(Type.Array(Type.Object({physicalLines:Type.Array(Type.Integer({minimum:1})),kind:Type.Union(['paragraph','heading','caption','table-cell','preserved'].map(kind=>Type.Literal(kind))),reason:Type.String({minLength:1})}))),
       merges:Type.Optional(Type.Array(Type.Object({anchors:Type.Array(Type.Integer({minimum:1})),kind:Type.Union(['paragraph','heading','caption','table-cell','preserved'].map(kind=>Type.Literal(kind))),reason:Type.String({minLength:1})}))),
       splits:Type.Optional(Type.Array(Type.Object({beforePhysicalLine:Type.Integer({minimum:1}),kind:Type.Union(['paragraph','heading','caption','table-cell','preserved'].map(kind=>Type.Literal(kind))),reason:Type.String({minLength:1})}))),
@@ -349,10 +363,26 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
   }
   checkedRevision=draft.revision;
   options.signal?.throwIfAborted();
+  const proposalIdentity={sessionId:proposal.sessionId,providerId:proposal.providerId,modelId:proposal.modelId};
+  const retainAdvisory=async(advisory:PdfStructureAuditAdvisory)=>{
+    options.signal?.throwIfAborted();
+    assertPdfAuditAdvisory(applied.layout,advisory);
+    await retainRound('audit-advisory',{...advisory,revision:draft.revision,planHash:pdfStructureDigest(plan)});
+    const metrics={...applied.metrics,semanticAuditAccepted:false};
+    applied.layout.preparation={version:1,originalHash:base.originalHash,mechanicalHash:base.protectionHash,
+      planHash:pdfStructureDigest(plan),auditHash:pdfStructureDigest(advisory),promptVersion:PDF_STRUCTURE_PROMPT_VERSION,
+      ...proposalIdentity,
+      auditSessionId:'',auditProviderId:'',auditModelId:'',auditInspectionCoverage:0,sourceInspectionCoverage:1,
+      auditScopeCount:0,auditScopesHash:pdfStructureDigest([]),auditAdvisory:advisory,metrics};
+    applied.layout.protectionHash=pdfProtectionHash(applied.layout);
+    assertPdfStructureAccepted(applied.layout);
+    return {...applied,metrics,receipt:{plan,audit:null,advisory}};
+  };
   const packets=pdfAuditPackets(base,applied.layout,{promptVersion:PDF_STRUCTURE_PROMPT_VERSION,systemPrompt:auditSystem,geometryFindings:applied.geometryFindings});
   const globalPrepared={hash:pdfAuditGlobalPreparedHash(applied.layout),ownerKeys:applied.layout.blocks.map(auditOwnerKey)};
   const scopeEvidence:PdfAuditScopeEvidence[]=[];
   let pendingCorrection:ReturnType<typeof preparePdfAuditCorrection>|undefined;
+  let unsupportedReason:string|undefined;
   let auditResult:PdfStructureNativeResult|undefined;
   for(const [scopeIndex,packet] of packets.entries()) {
     options.signal?.throwIfAborted();
@@ -417,15 +447,15 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
             }
           }
         }catch(error){
-          if(submittedAudit){auditFatalFailure=new NonRetryableAssignmentError('PDF audit submission cannot change a successfully submitted payload to an invalid audit.',error);throw auditFatalFailure;}
+          if(submittedAudit){auditFatalFailure=new PdfStructureModelResponseError('PDF audit submission cannot change a successfully submitted payload to an invalid audit.',error);throw auditFatalFailure;}
           if(error instanceof NonRetryableAssignmentError){auditFatalFailure=error;throw error;}
           const message=error instanceof Error?error.message:String(error),key=pdfStructureDigest({packetHash,attempt:normalizedPdfAuditAttempt(draft,params,base),message});
-          if(lastAuditFailure===key){auditFatalFailure=new NonRetryableAssignmentError('PDF audit submission repeated without progress: '+message,error);throw auditFatalFailure;}
+          if(lastAuditFailure===key){auditFatalFailure=new PdfStructureModelResponseError('PDF audit submission repeated without progress: '+message,error);throw auditFatalFailure;}
           lastAuditFailure=key;throw error;
         }
         const hash=pdfStructureDigest(audit);
         if(submittedAudit){
-          if(hash!==submittedAuditHash){auditFatalFailure=new NonRetryableAssignmentError('PDF audit submission cannot replace a successfully submitted payload with a different audit.');throw auditFatalFailure;}
+          if(hash!==submittedAuditHash){auditFatalFailure=new PdfStructureModelResponseError('PDF audit submission cannot replace a successfully submitted payload with a different audit.');throw auditFatalFailure;}
           return {content:[{type:'text',text:JSON.stringify({submitted:true,payloadHash:hash,duplicate:true,semanticAccepted:checks.every(key=>audit.checks[key])})}],details:undefined};
         }
         try{await retainRound(submissionStage,{audit,payloadHash:hash,packetHash,scopeId:packet.id,inspected:[...auditSeen],preparedInspected:[...preparedSeen],
@@ -441,15 +471,23 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
     const auditIndex=packets.length===1?{...sourceIndex,preparedRowCount:applied.layout.blocks.length,appliedPlanHash:pdfStructureDigest(plan),hardMetrics:applied.metrics}
       :{scopeId:packet.id,kind:packet.kind,recordCount:packet.records.length,sourceCount:summary.sourceCount,
         coreSourceCount:packet.corePhysicalLines.length,coreOwnerCount:packet.coreOwnerKeys.length,hardConservationVerified:true};
-    auditResult=await runNativeRound(stage,{...options,outputDir,sessionId,systemPrompt:auditSystem,responseMode:'structured-tool',
+    try {
+      auditResult=await runNativeRound(stage,{...options,outputDir,sessionId,systemPrompt:auditSystem,responseMode:'structured-tool',
       prompt:'Independently audit this fixed '+packet.kind+' packet. Read all '+packet.records.length+' records using readPdfStructureAuditScope; request 1..'+Math.min(500,packet.records.length)+' then continue if needed. Local source and prepared records include complete owners and boundary dependencies. Context is evidence, not an accepted core. Check assigned outgoing/START/END relations and the actual table/figure ownership. The global-order packet checks complete section/reading order; its source-addressed outline is not a substitute for the separate full-text local audits. Host hard checks already verified conservation and render-leaf ownership; these do not prove semantic correctness. Submit version 1, all five checks, and only unresolved exact-source-ID defects through submitPdfStructureAudit. Native settlement must finish after submission.\nIndex: '+JSON.stringify(auditIndex),
-      tools:[readPacket,...inspectionTools(base,auditSeen,allowedSource),preparedInspectionTool(applied.layout,preparedSeen,allowedPrepared),submitAudit]});
+        tools:[readPacket,...inspectionTools(base,auditSeen,allowedSource),preparedInspectionTool(applied.layout,preparedSeen,allowedPrepared),submitAudit]});
+    }catch(error){
+      if(error instanceof PdfStructureModelResponseError&&(auditFatalFailure===undefined||auditFatalFailure instanceof PdfStructureModelResponseError))
+        return retainAdvisory({reason:(auditFatalFailure??error).message,issues:submittedAudit?.issues??[]});
+      throw error;
+    }
     sessionId=auditResult.sessionId;
     await retainRound(packets.length===1?'audit-model':'audit-model-scope-'+(scopeIndex+1),{...auditResult,packetHash,scopeId:packet.id,inspected:[...auditSeen],preparedInspected:[...preparedSeen],submittedAudit,submittedAuditHash,
       ...(auditFatalFailure?{auditSubmissionFailure:auditFatalFailure.message}:{})});
+    if(auditFatalFailure instanceof PdfStructureModelResponseError)
+      return retainAdvisory({reason:auditFatalFailure.message,issues:submittedAudit?.issues??[]});
     if(auditFatalFailure)throw auditFatalFailure;
     options.signal?.throwIfAborted();
-    if(!submittedAudit)throw new Error('PDF independent audit completed without a successful submitPdfStructureAudit payload. Ordinary final text cannot authorize HTML.');
+    if(!submittedAudit)return retainAdvisory({reason:'PDF independent audit completed without a successful submitPdfStructureAudit payload.',issues:[]});
     const evidence:PdfAuditScopeEvidence={version:1,scopeId:packet.id,packetHash,corePhysicalLines:[...packet.corePhysicalLines],coreOwnerKeys:[...packet.coreOwnerKeys],edgeKeys:[...packet.edgeKeys],relationKeys:[...packet.relationKeys],
       inspectedPhysicalLines:packet.requiredPhysicalLines.filter(id=>auditSeen.has(id)),inspectedOwnerKeys:packet.requiredLogicalLines.filter(id=>preparedSeen.has(id)).map(id=>auditOwnerKey(applied.layout.blocks[id-1])),
       inspectedRecordIndices:readIndices(),audit:submittedAudit,sessionId:auditResult.sessionId,providerId:auditResult.providerId,modelId:auditResult.modelId};
@@ -459,7 +497,7 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
     // A typed positive is reusable only after the native request and its
     // persistence/close have returned successfully. Negative scopes are never cached.
     if(checks.every(key=>evidence.audit.checks[key])&&!evidence.audit.issues.length)positiveScopes.set(packetHash,evidence);
-    else {pendingCorrection=submittedCorrection;break;}
+    else {pendingCorrection=submittedCorrection;unsupportedReason=submittedAudit.unsupported?.reason;break;}
   }
   const audit:PdfStructureAudit={version:1,checks:Object.fromEntries(checks.map(key=>[key,scopeEvidence.every(item=>item.audit.checks[key])])) as PdfStructureAudit['checks'],
     issues:scopeEvidence.flatMap(item=>item.audit.issues),scopeEvidence};
@@ -470,7 +508,10 @@ export async function improvePdfStructure(base:PdfLayout,outputDir:string,option
   if(audit.issues.length) {
     feedback={version:audit.version,checks:audit.checks,issues:audit.issues};rejectedShapes.set(structureShape(plan),feedback);
     await retain('audit-feedback-round-'+round,{revision:draft.revision,planHash:pdfStructureDigest(plan),audit});
-    if(!pendingCorrection)throw new NonRetryableAssignmentError('PDF independent audit found an unsupported source/render defect: '+JSON.stringify(scopeEvidence.at(-1)!.audit)+'. No review HTML can be generated.');
+    if(!pendingCorrection){
+      if(!unsupportedReason)throw new Error('PDF audit has no staged correction or unsupported finding.');
+      return retainAdvisory({reason:unsupportedReason,issues:audit.issues});
+    }
     options.signal?.throwIfAborted();
     await retain('audit-correction-round-'+round,{fromRevision:draft.revision,toRevision:pendingCorrection.draft.revision,
       fromPlanHash:pdfStructureDigest(plan),toPlanHash:pdfStructureDigest(pendingCorrection.draft.plan),

@@ -76,8 +76,16 @@ if(!isSmoke&&!process.argv.some(arg=>arg.startsWith('--agent-api-pipe=')))void a
         const html=await readFile(result.manualHtml,'utf8');assert.match(html,/Mechanical source sentence/);assert.match(html,/continues in the next source line/);
         const phases=await web.executeJavaScript('window.pdfPreparationProgress.filter(p=>p.requestId==="manual-valid").map(p=>p.phase).filter(Boolean)');
         assert.ok(phases.includes('structuring')&&phases.includes('auditing')&&phases.at(-1)==='accepted',JSON.stringify(phases));result.phases=phases;
+      } else if(current==='audit-reject') {
+        assert.equal(response.ok,true,JSON.stringify(response));assert.equal(response.value.pdfAuditAdvisory,true);
+        assert.ok((await listHtml(outputDir)).includes(response.value.outputPath));
+        const phases=await web.executeJavaScript('window.pdfPreparationProgress.filter(p=>p.requestId==="manual-audit-reject").map(p=>p.phase).filter(Boolean)');
+        assert.equal(phases.at(-1),'accepted-with-issues');
+        assert.equal((await invoke('openReviewHtml',{htmlPath:response.value.outputPath,outputDir})).ok,true);
+        await wait(()=>opened.some(item=>item.url.endsWith(path.basename(response.value.outputPath))),Boolean,'advisory HTML opened');
+        result[current]={html:response.value.outputPath,advisory:true};
       } else {
-        assert.equal(response.ok,false,current+' must fail before HTML');assert.match(response.message,current==='malformed'?/current successfully checked draft revision/:new RegExp('independent audit found an unsupported source/render defect'));
+        assert.equal(response.ok,false,current+' must fail before HTML');assert.match(response.message,/current successfully checked draft revision/);
         assert.deepEqual(await listHtml(outputDir),[]);result[current]={noHtml:true,message:response.message};
       }
     }
@@ -90,8 +98,9 @@ if(!isSmoke&&!process.argv.some(arg=>arg.startsWith('--agent-api-pipe=')))void a
     const builtin=await invoke('startBuiltinTask',{task:'translation',requestId:'builtin-pdf',settings:{...settings,outputDir:builtinDir}});assert.equal(builtin.ok,true,JSON.stringify(builtin));
     await invoke('agentSession.abort',{outputDir:builtinDir,sessionId:builtin.value.sessionId});
     const progress=await web.executeJavaScript('window.pdfPreparationProgress.filter(p=>p.requestId==="builtin-pdf")');
-    const accepted=progress.find(entry=>entry.phase==='accepted');assert.ok(accepted);await wait(()=>opened.find(entry=>decodeURIComponent(entry.url).replace(/\\\\/g,'/').includes(builtinDir.replace(/\\\\/g,'/'))),Boolean,'accepted builtin HTML view');
-    assert.ok(opened.filter(entry=>entry.url.includes('/html/')).every(entry=>entry.at>=accepted.at),'Builtin HTML must open after source acceptance');result.builtin={outputPath:builtin.value.outputPath,acceptedBeforeHtml:true};
+    const accepted=progress.find(entry=>entry.phase==='accepted');assert.ok(accepted);
+    const builtinOpened=await wait(()=>opened.find(entry=>decodeURIComponent(entry.url).replace(/\\\\/g,'/').includes(builtinDir.replace(/\\\\/g,'/'))),Boolean,'accepted builtin HTML view');
+    assert.ok(builtinOpened.at>=accepted.at,'Builtin HTML must open after source acceptance');result.builtin={outputPath:builtin.value.outputPath,acceptedBeforeHtml:true};
     const layouts=[];const collect=async(directory)=>{for(const entry of await readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isDirectory())await collect(file);else if(entry.name.endsWith('.pdf-layout.json'))layouts.push(file);}};await collect(path.join(evidence,'valid'));
     assert.equal(layouts.length,1);const layoutPath=layouts[0],bytes=await readFile(layoutPath),layout=JSON.parse(bytes);delete layout.preparation;layout.protectionHash=pdfProtectionHash(layout);await writeFile(layoutPath,JSON.stringify(layout));
     try {const created=await invoke('agentSession.createSession',{outputDir:path.join(evidence,'valid')});assert.equal(created.ok,true);const before=(await(await fetch(control+'/fixture/records')).json()).length;

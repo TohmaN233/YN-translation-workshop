@@ -4,6 +4,10 @@
 
 Recorded version changes. Public availability and downloads follow [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases).
 
+## What's new in 2.3.0
+
+- Improve PDF format support.
+
 ## What's new in 2.2.9
 
 - Improve folder proofreading and batch writing. Apply suggestions using only the selected documents. Batch TXT writing skips untranslated files and reports written and skipped counts.

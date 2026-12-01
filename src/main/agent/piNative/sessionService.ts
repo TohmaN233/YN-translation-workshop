@@ -54,7 +54,7 @@ import type { TranslationAlignmentHostState } from "./translationAlignmentState.
 import { PiSessionRepository } from "./sessionRepository.ts";
 import { PiQueuedInputNotConsumedError, PiSessionAgentRuntime } from "./sessionAgentRuntime.ts";
 import { PDF_STRUCTURE_PREPARATION_ENTRY, pdfStructureContextNeedsReset, type PdfStructurePreparationRequest, type PdfStructurePreparationResult } from "./sessionStructurePreparation.ts";
-import { NonRetryableAssignmentError, TranslationReviewBindingChangedError, isWorkflowStoppingAssignmentError } from "./assignmentFailure.ts";
+import { NonRetryableAssignmentError, PdfStructureModelResponseError, TranslationReviewBindingChangedError, isWorkflowStoppingAssignmentError } from "./assignmentFailure.ts";
 import { compactSubagentCards, interruptedSubagentCards } from "./subagentMessages.ts";
 import { YnSubagentSupervisor } from "./subagentSupervisor.ts";
 import { buildYnSystemPrompt } from "./systemPrompt.ts";
@@ -932,16 +932,17 @@ export class PiNativeSessionService {
           if (message.role !== "toolResult" || message.toolName !== "submitPdfStructureAudit") continue;
           if (message.isError && submitted) {
             const detail = message.content.filter(block => block.type === "text").map(block => block.text).join("\n");
-            throw new NonRetryableAssignmentError(`PDF audit submission failed after its payload was sealed: ${detail}`);
+            throw new PdfStructureModelResponseError(`PDF audit submission failed after its payload was sealed: ${detail}`);
           }
           if (!message.isError) submitted = true;
         }
       }
       const assistant = [...messages].reverse().find(message => message.role === "assistant");
-      if (!assistant || assistant.role !== "assistant") throw new Error("PDF structure preparation returned no assistant response.");
-      if (assistant.stopReason !== "stop" || active.error) {
-        throw new Error(assistant.errorMessage || active.error || "PDF structure preparation did not complete its native model turn.");
+      if (!assistant || assistant.role !== "assistant") throw new PdfStructureModelResponseError("PDF structure preparation returned no assistant response.");
+      if (assistant.stopReason !== "stop") {
+        throw new PdfStructureModelResponseError(assistant.errorMessage || active.error || "PDF structure preparation did not complete its native model turn.");
       }
+      if (active.error) throw new Error(active.error);
       const text = assistant.content.filter(block => block.type === "text").map(block => block.text).join("\n");
       if (!text.trim() && request.responseMode !== "structured-tool") throw new Error("PDF structure preparation returned an empty structure response.");
       result!.text = text;

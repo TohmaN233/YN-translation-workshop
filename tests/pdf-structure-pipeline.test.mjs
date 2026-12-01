@@ -11,7 +11,7 @@ import {createModels,fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} fr
 import {PiNativeSessionService} from '../src/main/agent/piNative/sessionService.ts';
 import {PiSessionRepository} from '../src/main/agent/piNative/sessionRepository.ts';
 import {readSessionEntries,getOpenDiskSession} from '../src/main/agent/piNative/sessionAccess.ts';
-import {configurePdfStructurePreparation,withPdfPreparationContext,pdfStructureDigest,verifyPdfStructureScopeEvidence} from '../src/main/pdfStructurePreparation.ts';
+import {configurePdfStructurePreparation,withPdfPreparationContext,pdfStructureDigest,verifyPdfStructureScopeEvidence,PDF_STRUCTURE_PROMPT_VERSION} from '../src/main/pdfStructurePreparation.ts';
 import {decodeProjectPaths} from '../src/main/projectPaths.ts';
 import {applyPdfStructurePlan} from '../src/main/pdfStructurePlan.ts';
 import {readPdfLayout,preparePdfDocument,preflightPdfRequest} from '../src/main/pdfDocuments.ts';
@@ -44,6 +44,19 @@ async function assertSingleScopeAudit(f,source,layout,receipt,expected){
  assert.ok(scope.sessionId&&scope.providerId&&scope.modelId,'scope evidence pins the settled native identity');
  const mechanical=decodeProjectPaths(JSON.parse(await readFile(source+'.pdf-mechanical.json','utf8')),f.root);
  verifyPdfStructureScopeEvidence(mechanical,layout,receipt.audit,applyPdfStructurePlan(mechanical,receipt.plan).geometryFindings);return scope;
+}
+async function assertAuditAdvisory(f,result){
+ const source=result.documents[0].sourcePath,layout=await readPdfLayout(source,f.root);
+ const receipt=JSON.parse(await readFile(source+'.pdf-structure.json','utf8'));
+ assert.ok(existsSync(f.html));
+ assert.equal(receipt.audit,null);
+ assert.deepEqual(layout.preparation.auditAdvisory,receipt.advisory);
+ assert.equal(layout.preparation.metrics.semanticAuditAccepted,false);
+ assert.equal(layout.preparation.auditScopeCount,0);
+ assert.equal(layout.preparation.metrics.coverage,1);
+ assert.equal(layout.preparation.auditHash,pdfStructureDigest(receipt.advisory));
+ await preflightPdfRequest({outputDir:f.root,sourcePath:source});
+ return {source,advisory:receipt.advisory,plan:receipt.plan};
 }
 function planFrom(rows){
  const byText=new Map(rows.map(row=>[row.text,row]));
@@ -356,15 +369,30 @@ for(const stage of ['proposal','audit']){
 for(const mode of ['drop','duplicate','foreign','rewrite','audit-false','missing-source','missing-audit-source','missing-prepared']){
  const f=await makeFixture(mode);installNative(f);
  try{
-  await assert.rejects(f.generate(),/structure preparation failed|structure plan|audit failed|unsupported|did not inspect|logical rows/);
-  await assertNoHtml(f);
+  const advisoryMode=['audit-false','missing-audit-source','missing-prepared'].includes(mode);
+  if(advisoryMode){
+   const {source,advisory}=await assertAuditAdvisory(f,await f.generate());
+   assert.equal(advisory.issues.length,mode==='audit-false'?1:0);
+   const requests=f.provider.state.callCount;
+   await assertAuditAdvisory(f,await f.generate());
+   assert.equal(f.provider.state.callCount,requests,'reopen reuses the committed projection without re-running the independent audit');
+   if(mode==='audit-false'){
+    const receiptPath=source+'.pdf-structure.json',raw=JSON.parse(await readFile(receiptPath,'utf8'));
+    raw.advisory.reason='Modified warning evidence';
+    await writeFile(receiptPath,JSON.stringify(raw));
+    await assert.rejects(readPdfLayout(source,f.root),/audit advisory evidence changed/);
+   }
+  }else{
+   await assert.rejects(f.generate(),/structure preparation failed|structure plan|audit failed|did not inspect/);
+   await assertNoHtml(f);
+  }
   const mechanical=await mechanicalPath(f.root),source=mechanical.slice(0,-'.pdf-mechanical.json'.length);
   assert.ok(existsSync(source+'.pdf-proposal-model.json'),'raw proposal model response retained for '+mode);
   if(['audit-false','missing-audit-source','missing-prepared'].includes(mode))assert.ok(existsSync(source+'.pdf-audit-model.json'),'raw audit model response retained');
-  assert.equal(existsSync(source+'.pdf-layout.json'),false,'rejected structure cannot produce a formal accepted layout');
+  assert.equal(existsSync(source+'.pdf-layout.json'),advisoryMode);
   const journal=(await readFile(path.join(f.root,'.translation-workshop','pdf','events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
-  assert.ok(journal.some(entry=>entry.event==='rejected'));
-  console.log('ok '+mode+' fails full native preprocessing gate without HTML and retains precise diagnostics');
+  assert.ok(journal.some(entry=>entry.event===(advisoryMode?'accepted-with-issues':'rejected')));
+  console.log('ok '+mode+' keeps deterministic validation and preserves model review diagnostics');
  }finally{await f.close();}
 }
 {
@@ -390,7 +418,7 @@ for(const mode of ['draft-accepted','draft-cas','draft-partial','draft-unchecked
  try{
   if(['draft-accepted','draft-batch','draft-new-attempt'].includes(mode)){
    const generated=await f.generate(),layout=await readPdfLayout(generated.documents[0].sourcePath,f.root);
-   assert.ok(existsSync(f.html));assert.deepEqual(f.turns,['proposal','audit']);assert.equal(layout.preparation.promptVersion,9);
+   assert.ok(existsSync(f.html));assert.deepEqual(f.turns,['proposal','audit']);assert.equal(layout.preparation.promptVersion,PDF_STRUCTURE_PROMPT_VERSION);
    const entries=await nativeAudit(f,layout.preparation.sessionId),results=entries.filter(entry=>entry.type==='message'&&entry.message.role==='toolResult');
    assert.equal(results.filter(entry=>entry.message.toolName==='revisePdfStructureDraft').length,mode==='draft-new-attempt'?4:2);
    assert.ok(results.some(entry=>entry.message.toolName==='readPdfStructureDraft'));assert.ok(results.some(entry=>entry.message.toolName==='checkPdfStructureDraft'));
@@ -430,10 +458,10 @@ for(const mode of ['draft-accepted','draft-cas','draft-partial','draft-unchecked
 
 }
 const repeatFeedbackModes=['feedback-selector-repeat','feedback-move-owner-repeat','feedback-move-target-repeat','feedback-table-repeat'];
-if(['all','feedback'].includes(section))for(const mode of ['feedback-repair','feedback-noop','feedback-reason','feedback-check','feedback-table-name','feedback-merge-anchors','feedback-semantic-rejection','feedback-repeat-check','feedback-split-repair','feedback-full-plan',...repeatFeedbackModes]){
+if(['all','feedback'].includes(section))for(const mode of ['feedback-repair','feedback-repair-then-advisory','feedback-noop','feedback-reason','feedback-check','feedback-table-name','feedback-merge-anchors','feedback-semantic-rejection','feedback-repeat-check','feedback-split-repair','feedback-full-plan',...repeatFeedbackModes]){
  if(process.argv.includes('--feedback-repeat-only')&&!repeatFeedbackModes.includes(mode))continue;
  const f=await makeFixture(mode);let proposalRound=0,auditRound=0,rejectedPlan,body,feedback,submittedCorrection;
- const repairModes=['feedback-repair','feedback-merge-anchors','feedback-split-repair'];
+ const repairModes=['feedback-repair','feedback-repair-then-advisory','feedback-merge-anchors','feedback-split-repair'];
  configurePdfStructurePreparation(async request=>{
   const audit=request.tools.some(tool=>tool.name==='submitPdfStructureAudit'),index=indexFrom(request.prompt);f.turns.push(audit?'audit':'proposal');
   if(!audit){
@@ -452,7 +480,7 @@ if(['all','feedback'].includes(section))for(const mode of ['feedback-repair','fe
    auditRound++;assert.equal(request.tools.some(tool=>tool.name==='revisePdfStructureDraft'),false);
    const owners=rejectedPlan.paragraphs.filter(paragraph=>paragraph.physicalLines.some(id=>body.includes(id))),ownerIndex=rejectedPlan.paragraphs.indexOf(owners[0]);
    const correction=second=>{
-    if(mode==='feedback-repair')return {paragraphs:[{physicalLines:body,kind:'paragraph',reason:'Inspected source continuation forms a complete paragraph.'}]};
+    if(mode==='feedback-repair'||mode==='feedback-repair-then-advisory')return {paragraphs:[{physicalLines:body,kind:'paragraph',reason:'Inspected source continuation forms a complete paragraph.'}]};
     if(mode==='feedback-merge-anchors')return {merges:[{anchors:[body[0],body[2]],kind:'paragraph',reason:'Expand both complete source owners.'}]};
     if(mode==='feedback-split-repair')return {splits:[{beforePhysicalLine:body[2],kind:'paragraph',reason:'A distinct source remark starts here.'}]};
     if(mode==='feedback-reason')return {paragraphs:owners.map(owner=>({...owner,reason:'A changed explanation cannot repair unchanged structure.'}))};
@@ -467,7 +495,10 @@ if(['all','feedback'].includes(section))for(const mode of ['feedback-repair','fe
    const inspect=[context=>{assert.equal(context.messages.some(message=>message.role==='assistant'),false);return call('readPdfStructureSource',{fromLine:1,toLine:index.sourceCount});},call('readPdfPreparedStructure',{fromLine:1,toLine:index.preparedRowCount}),context=>{
     const prepared=toolData(context,'readPdfPreparedStructure');assert.equal(prepared.rows.length,prepared.total);assert.ok(prepared.rows.some(row=>row.kind==='preserved'&&row.text==='5'&&row.tableCells?.some(cell=>cell.column===1)));
     assert.match(request.systemPrompt,/confirmed unresolved defects that require a structure correction/);assert.match(request.systemPrompt,/floating figure\/table/);
-    if(auditRound>1){assert.ok(repairModes.includes(mode));if(mode==='feedback-split-repair'){assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body.slice(0,2))));assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body.slice(2))));}else assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body)));return call('submitPdfStructureAudit',{version:1,checks:allChecks(),issues:[]});}
+    if(auditRound>1){assert.ok(repairModes.includes(mode));if(mode==='feedback-split-repair'){assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body.slice(0,2))));assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body.slice(2))));}else assert.ok(prepared.rows.some(row=>JSON.stringify(row.physicalLines)===JSON.stringify(body)));
+     if(mode==='feedback-repair-then-advisory')return call('submitPdfStructureAudit',{version:1,checks:{...allChecks(),figures:false},
+      issues:[{physicalLines:[1],message:'The remaining visual issue requires a source asset change.'}],unsupported:{reason:'The remaining fixture concern is outside source-only structure edits.'}});
+     return call('submitPdfStructureAudit',{version:1,checks:allChecks(),issues:[]});}
     feedback=negative(correction(false));
     if(['feedback-merge-anchors','feedback-split-repair'].includes(mode))return call('submitPdfStructureAudit',negative({paragraphs:[{physicalLines:body.slice(0,3),kind:'paragraph',reason:'Captured incomplete-owner failure; tail omitted.'}]}));
     return call('submitPdfStructureAudit',feedback);
@@ -482,11 +513,21 @@ if(['all','feedback'].includes(section))for(const mode of ['feedback-repair','fe
  try{
   if(repairModes.includes(mode)){
    const result=await f.generate(),source=result.documents[0].sourcePath,layout=await readPdfLayout(source,f.root),receipt=JSON.parse(await readFile(source+'.pdf-structure.json','utf8'));
-   assert.deepEqual(f.turns,['proposal','audit','audit']);assert.equal(proposalRound,1);assert.equal(auditRound,2);assert.ok(submittedCorrection.correction);assert.notEqual(pdfStructureDigest(receipt.plan),pdfStructureDigest(rejectedPlan));await assertSingleScopeAudit(f,source,layout,receipt,{version:1,checks:allChecks(),issues:[]});
+   assert.deepEqual(f.turns,['proposal','audit','audit']);assert.equal(proposalRound,1);assert.equal(auditRound,2);assert.ok(submittedCorrection.correction);assert.notEqual(pdfStructureDigest(receipt.plan),pdfStructureDigest(rejectedPlan));
+   if(mode==='feedback-repair-then-advisory'){
+    const {advisory}=await assertAuditAdvisory(f,result);
+    assert.deepEqual(advisory.issues.map(issue=>issue.physicalLines),[[1]]);
+    assert.ok(receipt.plan.paragraphs.some(paragraph=>JSON.stringify(paragraph.physicalLines)===JSON.stringify(body)),
+      'the advisory must retain the latest verified automatic repair');
+   }else await assertSingleScopeAudit(f,source,layout,receipt,{version:1,checks:allChecks(),issues:[]});
    const entries=await nativeAudit(f,layout.preparation.sessionId);assert.equal(entries.filter(entry=>entry.type==='custom'&&entry.customType==='yn_pdf_structure_preparation'&&entry.data.phase==='completed').length,3,'both audit requests truly settle and persist');
    assert.ok(existsSync(source+'.pdf-proposal-model-round-1.json'));assert.equal(existsSync(source+'.pdf-proposal-model-round-2.json'),false,'correction does not create another full-source proposal');
   }else{
-   await assert.rejects(f.generate(),error=>{assert.match(error.message,/progress|successful submitPdfStructureAudit|correction|duplicate|repeat/i);if(repeatFeedbackModes.includes(mode))assert.match(error.message,/repeated without progress/,'equivalent owner selectors/table names must reach the normalized typed stop rather than merely finish without submission');return true;});await assertNoHtml(f);assert.deepEqual(f.turns,['proposal','audit']);assert.equal(proposalRound,1);assert.equal(auditRound,1);
+   const {advisory,plan}=await assertAuditAdvisory(f,await f.generate());
+   assert.match(advisory.reason,/progress|successful submitPdfStructureAudit|correction|duplicate|repeat/i);
+   if(repeatFeedbackModes.includes(mode))assert.match(advisory.reason,/repeated without progress/);
+   assert.deepEqual(plan,rejectedPlan,'an invalid proposal from the audit must not alter the checked structure');
+   assert.deepEqual(f.turns,['proposal','audit']);assert.equal(proposalRound,1);assert.equal(auditRound,1);
   }
   console.log('ok '+mode+' uses typed local correction, native settlement and structural no-progress fences');
  }finally{await f.close();}
@@ -535,15 +576,19 @@ if(['all','typed'].includes(section))for(const mode of auditCases.filter(mode=>!
   return f.service.runPdfStructurePreparation(request);
  });
  try{
-  const fails=['audit-submit-missing','audit-submit-conflict','audit-submit-invalid-second','audit-submit-provider-failure','audit-submit-stop','audit-submit-cleanup-failure','audit-submit-persistence-failure'].includes(mode);
+  const fails=['audit-submit-stop','audit-submit-cleanup-failure','audit-submit-persistence-failure'].includes(mode);
+  const advisoryMode=['audit-submit-missing','audit-submit-conflict','audit-submit-invalid-second','audit-submit-provider-failure'].includes(mode);
   const generating=f.generate(controller.signal);let rejected;
   if(fails)rejected=assert.rejects(generating,/successful submitPdfStructureAudit|replace a successfully|payload was sealed|provider failure|abort|cancel|stopped|native close failure|submission persistence failed/i);
   if(mode==='audit-submit-stop'){await bounded(entered.promise,'typed audit submit did not enter');controller.abort();await assertNoHtml(f);assert.equal(f.service.hasActiveWork(f.root),true);release.resolve();}
   if(mode==='audit-submit-delayed-final'){await bounded(entered.promise,'native audit final turn did not reach delay');await assertNoHtml(f);assert.equal(f.service.hasActiveWork(f.root),true);release.resolve();}
   if(fails){await rejected;await assertNoHtml(f);if(mode==='audit-submit-cleanup-failure'){assert.equal(f.service.hasActiveWork(f.root),true);activeOwner.session.close=restoreClose;await f.service.disposeWorkspace(f.root);restoreClose=undefined;}}
-  else{
+  else if(advisoryMode){
+   const {advisory}=await assertAuditAdvisory(f,await generating);
+   assert.match(advisory.reason,/successful submitPdfStructureAudit|replace a successfully|payload was sealed|provider failure|invalid audit/i);
+  }else{
    const generated=await generating,source=generated.documents[0].sourcePath,layout=await readPdfLayout(source,f.root),receipt=JSON.parse(await readFile(source+'.pdf-structure.json','utf8'));
-   assert.equal(layout.preparation.promptVersion,9);await assertSingleScopeAudit(f,source,layout,receipt,positive);
+   assert.equal(layout.preparation.promptVersion,PDF_STRUCTURE_PROMPT_VERSION);await assertSingleScopeAudit(f,source,layout,receipt,positive);
    const record=JSON.parse(await readFile(source+'.pdf-audit-model-round-1.json','utf8')),submission=JSON.parse(await readFile(source+'.pdf-audit-submission-round-1.json','utf8'));
    assert.deepEqual(record.submittedAudit,positive);assert.equal(record.submittedAuditHash,pdfStructureDigest(positive));assert.deepEqual(submission.audit,positive);assert.equal(submission.payloadHash,record.submittedAuditHash);
    if(mode==='audit-submit-empty')assert.equal(record.text,'');else assert.throws(()=>JSON.parse(record.text),'malformed ordinary text cannot override typed audit payload');

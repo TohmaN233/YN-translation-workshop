@@ -59,12 +59,20 @@ async function verify(input: { sourcePath: string; projectRoot: string; pending?
     evidencePaths.forEach((file,index)=>validatedStamps.set(file,before[index]));
     const mechanical=decodeProjectPaths(JSON.parse(await readFile(mechanicalPath,'utf8')),input.projectRoot);
     const receipt=JSON.parse(await readFile(receiptPath,'utf8'));
-    validatePdfLayout(mechanical);assertPdfStructureAudit(receipt.audit);
+    validatePdfLayout(mechanical);
+    const advisory=layout.preparation.auditAdvisory;
+    if(advisory){
+      if(receipt.audit!==null||pdfStructureDigest(receipt.advisory)!==pdfStructureDigest(advisory))
+        throw new Error('PDF structure audit advisory evidence changed.');
+    }else {
+      assertPdfStructureAudit(receipt.audit);
+      if(receipt.advisory!==undefined)throw new Error('PDF structure acceptance evidence has an unexpected advisory.');
+    }
     if(mechanical.originalHash!==layout.originalHash||mechanical.protectionHash!==layout.preparation.mechanicalHash
-      ||pdfStructureDigest(receipt.plan)!==layout.preparation.planHash||pdfStructureDigest(receipt.audit)!==layout.preparation.auditHash)throw new Error('PDF structure acceptance evidence changed.');
-    const reconstructed=applyPdfStructurePlan(mechanical,receipt.plan),applied=reconstructed.layout;
+      ||pdfStructureDigest(receipt.plan)!==layout.preparation.planHash||pdfStructureDigest(advisory?receipt.advisory:receipt.audit)!==layout.preparation.auditHash)throw new Error('PDF structure acceptance evidence changed.');
+    const reconstructed=advisory?await applyStructure(mechanical,receipt.plan):applyPdfStructurePlan(mechanical,receipt.plan),applied=reconstructed.layout;
     applied.preparation=layout.preparation;
-    verifyPdfStructureScopeEvidence(mechanical,applied,receipt.audit,reconstructed.geometryFindings);
+    if(!advisory)verifyPdfStructureScopeEvidence(mechanical,applied,receipt.audit,reconstructed.geometryFindings);
     const {pdfProtectionHash}=await import('./pdfTypes.ts');
     if(pdfProtectionHash(applied)!==layout.protectionHash)throw new Error('PDF accepted layout differs from its source-ID plan.');
     if(await digest(mechanicalTextPath)!==mechanical.sourceHash)throw new Error('PDF mechanical source evidence changed.');

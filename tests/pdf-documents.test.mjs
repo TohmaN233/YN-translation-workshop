@@ -73,7 +73,8 @@ try {
   assert.equal(viewed.content[1].type,'image'); assert.equal(viewed.content[1].mimeType,'image/png');
   await assert.rejects(createPdfReferenceTools(()=>request,()=>false)[1].execute('no-vision',{id:'p1-image1',sourceLine:2,reason:'Figure meaning'}),/active model/);
   assert.deepEqual(createPdfReferenceTools(()=>({...request,sourcePath:path.join(root,'plain.txt')}),()=>true),[]);
-  const translatedLines = ['PDF\u2028示例','参见图 1 理解示意图。','表 1：示例','图 1：蓝色矩形','第二页','参见图 1。'];
+  const mixedGlyphs = 'ğ ˜ ắ q\u0306 Ł Ω Ж';
+  const translatedLines = ['PDF\u2028示例',`参见图 1 理解示意图。${mixedGlyphs}`,'表 1：示例','图 1：蓝色矩形','第二页','参见图 1。'];
   const provider = fauxProvider({provider:'pdf-native-vision',tokensPerSecond:1_000_000,
     models:[{id:'vision',input:['text','image'],reasoning:false,contextWindow:64000,maxTokens:4096}]});
   const models = createModels(); models.setProvider(provider.provider);
@@ -126,8 +127,10 @@ try {
   assert.equal(roundtrip.numPages,exported.pages);
   const renderedTexts=[];
   for(let number=1;number<=roundtrip.numPages;number++)renderedTexts.push((await (await roundtrip.getPage(number)).getTextContent()).items.filter(item=>'str' in item).map(item=>item.str).join(''));
-  const targetText = renderedTexts.join('').normalize('NFKC');
+  const printedText = renderedTexts.join('');
+  const targetText = printedText.normalize('NFKC');
   assert.ok(targetText.includes('PDF 示例')); assert.ok(targetText.includes('蓝色矩形')); assert.ok(!targetText.includes('PDF sample'));
+  for (const glyph of mixedGlyphs.split(' ')) assert.ok(printedText.normalize('NFC').includes(glyph), `PDF must retain selectable ${glyph}`);
   await task.destroy();
   await assert.rejects(createTranslatedPdf({ templatePath:originalPath,sourcePath:extracted.sourcePath,projectRoot,translatedLines:translatedLines.slice(1) }),/one non-empty/);
   assert.deepEqual(await readFile(exported.outputPath),output,'invalid line count must retain previous output');

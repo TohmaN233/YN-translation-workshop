@@ -1,13 +1,15 @@
 import type { PdfBox, PdfTextBlock } from "./pdfTypes.ts";
+import {withoutPdfReferenceIdentifiers} from '../shared/validation/pdfAcademicPrescan.ts';
 
 type Kind = NonNullable<PdfTextBlock["protection"]>;
 interface TextItem {
   str: string; fontName: string; transform: number[]; width: number; height: number; dir: string; hasEOL: boolean;
   color?: [number, number, number]; protection?: Kind; paintOperations?: number[];
+  symbolTypeface?: true;
   paragraphScope?: string;
   paintSpans?: PdfTextPaintSpan[];
 }
-export interface PdfTextPaint { text: string; color: [number, number, number]; operator: number }
+export interface PdfTextPaint { text: string; color: [number, number, number]; operator: number; origin?: [number, number] }
 /** Transient character ownership, removed before the layout is committed. */
 export interface PdfTextPaintSpan { operator: number; start: number; end: number }
 
@@ -28,8 +30,9 @@ export function selectPdfPaintGlyphs(glyphs: any[], spans: PdfTextPaintSpan[], n
   return selected;
 }
 
-const mathWord = /^(?:sin|cos|tan|log|exp|lim|sum|max|min|sup|inf|sqrt|frac|alpha|beta|gamma|theta|delta|int|deg|det|mod|arg|argmin|argmax|Pr|Var|Cov|diag|rank|tr|span|Re|Im|dist|cl|clip|conv|supp|ker|dim|card|ceil|floor|sgn|sign)$/i;
-const mathRomanTypeface = (name: string) => /(?:^|[+\s])CM(?:R|SS|BX)[A-Z]*\d+/i.test(name);
+const mathWord = /^(?:sin|cos|tan|sinh|cosh|tanh|coth|sech|csch|asinh|acosh|atanh|arsinh|arcosh|artanh|log|exp|lim|sum|max|min|sup|inf|sqrt|frac|alpha|beta|gamma|theta|delta|int|deg|det|mod|arg|argmin|argmax|Pr|Var|Cov|diag|rank|tr|span|Re|Im|dist|cl|clip|conv|supp|ker|dim|card|ceil|floor|sgn|sign)$/i;
+const mathRomanTypeface = (name: string) => /(?:^|[+\s])(?:CM(?:R|SS|BX)[A-Z]*|LMRoman)\d+/i.test(name);
+const compactPaintText = (text: string) => text.replace(/\s/g, "");
 // Roman operators and subscripts may use text fonts. Their complete contents
 // must have math syntax before they can join a protected formula.
 const mathFragment = (text: string) => {
@@ -176,7 +179,7 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
     for (const child of node.children ?? []) visit(child, role);
   };
   if (structure) visit(structure);
-  const mathTypeface = (name: string) => /(?:CambriaMath|STIX.*Math|LatinModernMath|CMSY|CMMI|CMEX|MSAM|MSBM|MathJax|Symbol|Mathematical)/i.test(name);
+  const mathTypeface = (name: string) => /(?:CambriaMath|STIX.*Math|LatinModernMath|LMMath(?:Extension|Italic|Symbols)\d+|CMSY|CMMI|CMEX|MSAM|MSBM|MathJax|Symbol|Mathematical)/i.test(name);
   const textItems = content.items.filter((item): item is TextItem => "str" in item && Boolean(item.str.trim()));
   const scriptLabel = (item: TextItem) => /^\p{L}[\p{L}\d_]*$/u.test(item.str)
     && textItems.some(base => mathTypeface(fontName(base.fontName))
@@ -204,7 +207,132 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
     const name = `${fontName(item.fontName)} ${content.styles[item.fontName]?.fontFamily ?? ""}`;
     const mathFont = mathTypeface(name);
     const romanMath = mathRomanTypeface(name) && (romanFonts.get(item.fontName) || mathAccent(item));
-    items.push({ ...item, protection: stack.at(-1) ?? item.protection ?? (mathFont || romanMath ? "math" : undefined) });
+    const symbolTypeface = mathFont || /(?:italic|oblique|slanted)/iu.test(name);
+    items.push({ ...item, ...(symbolTypeface && { symbolTypeface: true }),
+      protection: stack.at(-1) ?? item.protection ?? (mathFont || romanMath ? "math" : undefined) });
+  }
+  const segments: Array<{ paint: PdfTextPaint; start: number; end: number; covered: number; kinds: Set<Kind | undefined>; protectedSpans: PdfTextPaintSpan[] }> = [];
+  let all = "";
+  const paintStarts = new Map<number, PdfTextPaint>();
+  for (const paint of paints) {
+    const text = compactPaintText(paint.text), start = all.length;
+    if (!text) continue;
+    all += text;
+    segments.push({ paint, start, end: all.length, covered: 0, kinds: new Set(), protectedSpans: [] });
+    if (paint.origin) paintStarts.set(start, paint);
+  }
+  // PDF.js may combine separately positioned math and prose into one TextItem.
+  // Recover the boundary only when both native paint origins and texts prove it.
+  let splitCursor = 0;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index], text = compactPaintText(item.str);
+    const start = all.indexOf(text, splitCursor);
+    if (start < 0) continue;
+    splitCursor = start + text.length;
+    if (!item.protection && item.dir === 'ltr' && item.transform[1] === 0) {
+      // PDF.js can append a separately painted numeric base to the preceding
+      // prose. Keep that base and its raised script in the same native image.
+      const trimmed = item.str.trimEnd();
+      const base = trimmed.match(/(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?$/u)?.[0];
+      const prefix = base === undefined ? '' : trimmed.slice(0, -base.length);
+      const basePaint = base === undefined ? undefined : paintStarts.get(start + compactPaintText(prefix).length);
+      const script = items[index + 1];
+      if (basePaint?.origin && compactPaintText(basePaint.text) === base && script?.protection === 'math'
+        && script.dir === 'ltr' && script.transform[1] === 0 && script.paragraphScope === item.paragraphScope) {
+        const [x, y] = item.transform.slice(4), [baseX, baseY] = basePaint.origin;
+        const size = Math.hypot(item.transform[2], item.transform[3]);
+        const scriptSize = Math.hypot(script.transform[2], script.transform[3]);
+        const [scriptX, scriptY] = script.transform.slice(4), right = x + item.width;
+        if (scriptSize < size * .85 && scriptY - y > size * .2 && scriptY - y < size * .75
+          && Math.abs(baseY - y) < .1 && baseX >= x - .1 && baseX < right
+          && Math.abs(scriptX - right) < size * .2) {
+          // A sign and its digits can be emitted in different typefaces.
+          const next = items[index + 2];
+          const signOnly = /^[+−-]$/u.test(script.str.trim());
+          const numeric = /^[+−-]?\d+$/u.test(compactPaintText(script.str))
+            || signOnly && next?.protection === 'math' && /^\d+$/u.test(next.str.trim())
+              && next.paragraphScope === script.paragraphScope && Math.abs(next.transform[5] - scriptY) < .1
+              && Math.abs(next.transform[4] - scriptX - script.width) < size * .2;
+          if (numeric && (!prefix.trim() || baseX > x)) {
+            const native = { ...item, str: base!, width: right - baseX, protection: 'math' as const,
+              transform: [...item.transform.slice(0, 4), baseX, y] };
+            if (prefix.trim()) {
+              items.splice(index, 1, { ...item, str: prefix, width: baseX - x, hasEOL: false }, native);
+              index++;
+            } else items[index] = native;
+            continue;
+          }
+        }
+      }
+    }
+    const prefixPaint = paintStarts.get(start);
+    if (item.protection || items[index - 1]?.protection !== 'math' || !prefixPaint || item.dir !== 'ltr' || item.transform[1] !== 0) continue;
+    const radical = items[index - 1].str.trim() === '√';
+    const prefix = item.str.match(radical ? /^\s*\d+(?=\p{P}*\s+\p{L})/u
+      : /^\s*[=≠≤≥≈<>]\s*[+−-]?(?:\d+(?:[.,]\d+)?|\p{L})(?=\p{P}*\s+\p{L})/u)?.[0];
+    if (!prefix || compactPaintText(prefix) !== compactPaintText(prefixPaint.text)) continue;
+    const prosePaint = paintStarts.get(start + compactPaintText(prefix).length);
+    if (!prosePaint || !text.startsWith(compactPaintText(prefixPaint.text + prosePaint.text))) continue;
+    const [x, y] = item.transform.slice(4), [prefixX, prefixY] = prefixPaint.origin!, [proseX, proseY] = prosePaint.origin!;
+    const width = proseX - x, size = Math.hypot(item.transform[2], item.transform[3]);
+    let anchor = index - 1;
+    while (!radical && items[anchor]?.protection === 'math' && Math.abs(items[anchor].transform[5] - y) > size * .15) anchor--;
+    const previous = items[anchor];
+    if (Math.abs(prefixX - x) > .1 || Math.abs(prefixY - y) > .1 || Math.abs(proseY - y) > .1
+      || previous?.protection !== 'math' || x < previous.transform[4] || x - previous.transform[4] - previous.width > size
+      || radical && Math.abs(previous.transform[5] - y) > size * 1.5
+      || width <= 0 || width >= item.width) continue;
+    const suffix = { ...item, str: item.str.slice(prefix.length).trimStart(), width: item.width - width,
+      transform: [...item.transform.slice(0, 4), proseX, y] };
+    items.splice(index, 1, { ...item, str: prefix.trimStart(), width, protection: 'math', hasEOL: false }, suffix);
+    index++;
+  }
+  // Stretchable delimiters may enclose several baselines. Matrix cells can be
+  // separated by large column gaps but still belong to the same native math.
+  const openingFor: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+  // PDF.js uses Adobe glyph-list code points for assembled delimiter pieces.
+  const delimiterTops: Record<string, string> = {
+    '\uf8eb': '(', '\uf8ee': '[', '\uf8f1': '{', '\uf8f6': ')', '\uf8f9': ']', '\uf8fc': '}'
+  };
+  const isAssemblyPiece = (run: TextItem) => run.protection === 'math' && /^[\uf8eb-\uf8fe]+$/u.test(compactPaintText(run.str));
+  const delimiters: Array<{ index: number; opening: string }> = [];
+  for (const [index, item] of items.entries()) {
+    const text = compactPaintText(item.str);
+    if (item.protection !== 'math' || !/(?:CMEX|LMMathExtension)\d+/iu.test(fontName(item.fontName))) continue;
+    const delimitersInItem = delimiterTops[text] ?? text;
+    if (!/^[()[\]{}]+$/u.test(delimitersInItem)) continue;
+    const opening = openingFor[delimitersInItem[0]];
+    if (opening && delimiters.at(-1)?.opening === opening) {
+      const leftIndex = delimiters.pop()!.index, left = items[leftIndex];
+      const enclosed = items.slice(leftIndex + 1, index).filter(run => !isAssemblyPiece(run));
+      const size = Math.hypot(left.transform[2], left.transform[3]);
+      const top = left.transform[5];
+      let bottom = top - size * 3;
+      if (delimiterTops[compactPaintText(left.str)] && delimiterTops[text]) {
+        const assemblyBottom = (start: number) => {
+          const bottomGlyph = compactPaintText(items[start].str).codePointAt(0)! + 2;
+          let part = start + 1;
+          while (items[part] && isAssemblyPiece(items[part]) && Math.abs(items[part].transform[4] - items[start].transform[4]) < .1) {
+            if (compactPaintText(items[part].str).endsWith(String.fromCodePoint(bottomGlyph))) return items[part].transform[5];
+            part++;
+          }
+          return undefined;
+        };
+        const leftBottom = assemblyBottom(leftIndex), rightBottom = assemblyBottom(index);
+        if (leftBottom !== undefined && rightBottom !== undefined && Math.abs(leftBottom - rightBottom) <= size * .15) {
+          bottom = Math.min(bottom, leftBottom - size * 1.5);
+        }
+      }
+      if (Math.abs(left.transform[5] - item.transform[5]) <= size * .15 && enclosed.some(run => run.protection === 'math')
+        && enclosed.every(run => (run.protection === 'math' || !run.protection && mathFragment(run.str))
+          && run.transform[4] >= left.transform[4] + left.width - 1
+          && run.transform[4] + run.width <= item.transform[4] + 1
+          && run.transform[5] >= bottom && run.transform[5] <= top + size * .15)) {
+        for (const run of enclosed) run.protection = 'math';
+      }
+    }
+    const trailing = delimitersInItem.at(-1)!;
+    if (Object.values(openingFor).includes(trailing)) delimiters.push({ index, opening: trailing });
   }
   // Work within text rows, never across columns or paragraph boundaries.
   const rows: TextItem[][] = [];
@@ -217,6 +345,9 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
     else rows.push([item]);
   }
   const detect = (text: string, mono: boolean): Kind | undefined => {
+    const withoutReferences = withoutPdfReferenceIdentifiers(text).trim();
+    const hasReference = withoutReferences !== text.trim();
+    text = withoutReferences;
     const code = /^(?:(?:const|let|var)\s+\w+\s*[:=]|(?:function|def)\s+\w+\s*\(|(?:print|printf|if|for|while)\s*\(|return\s+.+;$|#include\s*[<"]|[{};]+$)/u.test(text)
       || mono && /(?:^\s*\/\/|^\s*#|[{};]|\w\s*(?:=|:=|=>)\s*|\w\([^)]*\)|^\w+(?:\.\w+)+$|\+\+|--)/u.test(text);
     const math = /[≠≈≤≥∑∏∫√∞∂∇∥]/u.test(text)
@@ -237,7 +368,7 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
       && !(mathFragment(token) && mathFragment(tokens[index+1])));
     const mixedMath = !code && (adjacentWords || /[.!?。！？]$/u.test(text) || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)
       || words.some(word => !mathWord.test(word)));
-    if (mixedCode || mixedMath) throw new Error(`PDF page ${page}: code/formula is mixed with unmarked prose (${text.slice(0,120)}). Tag or separate the protected content before importing.`);
+    if (mixedCode || mixedMath || hasReference) throw new Error(`PDF page ${page}: code/formula is mixed with unmarked prose (${text.slice(0,120)}). Tag or separate the protected content before importing.`);
     return code ? "code" : "math";
   };
   const mono = (item: TextItem) => /(?:monospace|Courier|Consolas|Mono|Code)/i.test(`${fontName(item.fontName)} ${content.styles[item.fontName]?.fontFamily ?? ""}`);
@@ -258,7 +389,8 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
       // labels, not permission to freeze nearby text. Roman mathematical
       // operators/identifiers must retain their actual math typeface evidence.
       const romanIdentifier = /[A-Za-z]{2,}/u.test(item.str);
-      const fragment = mathFragment(item.str) && (!romanIdentifier || !name || mathRomanTypeface(name));
+      const fragment = withoutPdfReferenceIdentifiers(item.str) === item.str && mathFragment(item.str)
+        && (!romanIdentifier || !name || mathRomanTypeface(name));
       if (item.protection === "math" || !item.protection && fragment) cluster.push(item);
       else finishCluster();
     }
@@ -274,6 +406,28 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
       const kind = detect(unprotected.map(item => item.str).join(" ").trim(), unprotected.every(mono));
       if (kind) for (const item of unprotected) item.protection = kind;
     }
+  }
+  // A display operator can use the same Roman font as prose. In a stacked
+  // expression its smaller limit is below it, while the operand is to its right.
+  for (const row of rows) {
+    const operator = row[0];
+    if (row.length !== 1 || operator.protection || !/^(?:arg\s*(?:min|max)|(?:min|max|sup|inf|lim)(?:\s*(?:sup|inf))?)$/u.test(operator.str.trim())
+      || !mathRomanTypeface(fontName(operator.fontName))) continue;
+    const [x, y] = operator.transform.slice(4);
+    const size = Math.hypot(operator.transform[2], operator.transform[3]);
+    const center = x + operator.width / 2;
+    const limit = rows.some(other => {
+      if (!other.every(item => item.protection === "math"
+        && Math.hypot(item.transform[2], item.transform[3]) < size * .9
+        && y - item.transform[5] > size * .25 && y - item.transform[5] < size * 1.25)) return false;
+      const left = other[0].transform[4], last = other.at(-1)!;
+      const right = last.transform[4] + last.width;
+      return left <= center && center <= right && Math.abs((left + right) / 2 - center) < size * .5;
+    });
+    const operand = limit && items.some(item => item.protection === "math"
+      && Math.abs(item.transform[5] - y) < size * .25
+      && item.transform[4] >= x + operator.width && item.transform[4] - x - operator.width < size * 2.5);
+    if (operand) operator.protection = "math";
   }
   // Display-equation numbers may be painted far from the equation. A detached
   // right-hand math annotation and source margin establish its ownership;
@@ -292,16 +446,9 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
       for(const item of row)item.protection='math';
     }
   }
-  const compact = (text: string) => text.replace(/\s/g, "");
-  const segments: Array<{ paint: PdfTextPaint; start: number; end: number; covered: number; kinds: Set<Kind | undefined> }> = [];
-  let all = "";
-  for (const paint of paints) {
-    const text = compact(paint.text), start = all.length; all += text;
-    if (text) segments.push({ paint, start, end: all.length, covered: 0, kinds: new Set() });
-  }
   let cursor = 0;
   for (const item of items) {
-    const text = compact(item.str), start = all.indexOf(text, cursor);
+    const text = compactPaintText(item.str), start = all.indexOf(text, cursor);
     if (start < 0) {
       if (item.protection) throw new Error(`PDF page ${page}: cannot bind protected text to its original paint operations.`);
       continue;
@@ -309,21 +456,28 @@ export function protectPdfText(content: { items: any[]; styles: Record<string, {
     const end = start + text.length; cursor = end;
     const matches = segments.filter(segment => segment.start < end && segment.end > start);
     item.color = matches[0]?.paint.color;
-    for (const segment of matches) {
-      segment.covered += Math.min(segment.end, end) - Math.max(segment.start, start);
+    const spans = matches.map(segment => {
+      const span = { operator: segment.paint.operator, start: Math.max(start, segment.start) - segment.start,
+        end: Math.min(end, segment.end) - segment.start };
+      segment.covered += span.end - span.start;
       segment.kinds.add(item.protection);
-    }
-    item.paintOperations = matches.map(segment => segment.paint.operator);
-    item.paintSpans = matches.map(segment => ({ operator: segment.paint.operator,
-      start: Math.max(start, segment.start)-segment.start, end: Math.min(end, segment.end)-segment.start }));
+      if (item.protection) segment.protectedSpans.push(span);
+      return span;
+    });
+    item.paintOperations = spans.map(span => span.operator);
+    item.paintSpans = spans;
   }
   const retained = new Set<number>();
+  const partial = new Map<number, PdfTextPaintSpan[]>();
   for (const segment of segments) {
-    if (![...segment.kinds].some(kind => kind !== undefined)) continue;
-    if (segment.kinds.has(undefined) || segment.kinds.size !== 1 || segment.covered !== segment.end-segment.start) {
+    if (!segment.protectedSpans.length) continue;
+    const includesProse = segment.kinds.has(undefined);
+    const protectedKinds = segment.kinds.size - Number(includesProse);
+    if (protectedKinds !== 1 || segment.covered !== segment.end - segment.start) {
       throw new Error(`PDF page ${page}: protected content shares a text paint with prose or unbound glyphs; safe separation is required before importing. Paint ${segment.paint.operator}, kinds=${[...segment.kinds].map(kind=>kind??"prose").join(",")}, bound=${segment.covered}/${segment.end-segment.start}, text=${JSON.stringify(segment.paint.text.slice(0,120))}.`);
     }
     retained.add(segment.paint.operator);
+    if (includesProse) partial.set(segment.paint.operator, segment.protectedSpans);
   }
-  return { items, retained };
+  return { items, retained, partial };
 }

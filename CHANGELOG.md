@@ -4,6 +4,10 @@
 
 以下保留已记录的版本变化；公开发行与下载以 [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases) 为准。
 
+## 2.3.0 更新
+
+- 加强 PDF 格式支持。
+
 ## 2.2.9 更新
 
 - 改进文件夹校对与批量写入。一键应用仅准备本次涉及的正文，批量写入 TXT 跳过未翻译文件，并显示写入和跳过的数量。

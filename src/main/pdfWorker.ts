@@ -12,10 +12,10 @@ import {pdfReferenceSections} from './pdfReferenceSections.ts';
 import {makePdfLogicalDocument} from './pdfLogicalDocument.ts';
 import {buildPdfReflowDocument} from './pdfReflowDocument.ts';
 import {renderPdfReflowHtml,type PdfReflowImage} from './pdfReflow.ts';
-import {classifyPdfGraphicRegions} from './pdfGraphicRegions.ts';
+import {classifyPdfGraphicRegions,isPdfPlotScalar,type PdfGraphicNativeOwner} from './pdfGraphicRegions.ts';
 import {pdfSourceTables} from './pdfSourceTables.ts';
 import {discoverPdfFigureGroups} from './pdfFigureGroups.ts';
-import { markPdfCodePanels, protectPdfText, selectPdfPaintGlyphs, type PdfTextPaint } from "./pdfProtection.ts";
+import { markPdfCodePanels, protectPdfText, selectPdfPaintGlyphs, type PdfTextPaint, type PdfTextPaintSpan } from "./pdfProtection.ts";
 import { pdfOutlinedText } from "./pdfOutlinedText.ts";
 import { encodePdfPng } from "./pdfPng.ts";
 import { decodeProjectPaths, encodeProjectPaths } from "./projectPaths.ts";
@@ -138,16 +138,51 @@ function imageReferences(ops: { fnArray: number[]; argsArray: any[] }, viewport:
 
 function textColors(ops: { fnArray: number[]; argsArray: any[] }) {
   let color: [number, number, number] = [0,0,0];
-  const stack: typeof color[] = [], paints: PdfTextPaint[] = [];
+  let matrix = [1, 0, 0, 1, 0, 0];
+  let textLineMatrix: number[] | undefined;
+  let origin: PdfTextPaint['origin'];
+  const stack: Array<{color: typeof color;matrix:number[]}> = [], paints: PdfTextPaint[] = [];
+  const originReset = new Set([pdfjs.OPS.endText, pdfjs.OPS.nextLine,
+    pdfjs.OPS.nextLineShowText, pdfjs.OPS.nextLineSetSpacingShowText]);
+  const position = (): PdfTextPaint['origin'] => {
+    if (!textLineMatrix) return undefined;
+    const m = pdfjs.Util.transform(matrix, textLineMatrix);
+    return m[0] > 0 && m[1] === 0 && m[2] === 0 && m[3] > 0 ? [m[4], m[5]] : undefined;
+  };
   for (let i = 0; i < ops.fnArray.length; i++) {
     const op = ops.fnArray[i], args = ops.argsArray[i];
-    if (op === pdfjs.OPS.save) stack.push([...color]);
-    else if (op === pdfjs.OPS.restore) color = stack.pop() ?? [0,0,0];
+    if (op === pdfjs.OPS.save || op === pdfjs.OPS.paintFormXObjectBegin) {
+      stack.push({color, matrix});
+      if (op === pdfjs.OPS.paintFormXObjectBegin) {
+        if (args[0]) matrix = pdfjs.Util.transform(matrix, args[0]);
+        origin = undefined;
+      }
+    } else if (op === pdfjs.OPS.restore || op === pdfjs.OPS.paintFormXObjectEnd) {
+      const state = stack.pop();
+      if (state) ({color, matrix} = state);
+      origin = undefined;
+    } else if (op === pdfjs.OPS.transform) {
+      matrix = pdfjs.Util.transform(matrix, args);
+      origin = undefined;
+    } else if (op === pdfjs.OPS.beginText) {
+      textLineMatrix = [1, 0, 0, 1, 0, 0];
+      origin = position();
+    } else if (op === pdfjs.OPS.setTextMatrix) {
+      textLineMatrix = args[0];
+      origin = position();
+    } else if (op === pdfjs.OPS.moveText || op === pdfjs.OPS.setLeadingMoveText) {
+      if (textLineMatrix) textLineMatrix = pdfjs.Util.transform(textLineMatrix, [1, 0, 0, 1, args[0], args[1]]);
+      origin = position();
+    } else if (originReset.has(op)) {
+      textLineMatrix = undefined;
+      origin = undefined;
+    }
     else if (op === pdfjs.OPS.setFillRGBColor && /^#[\da-f]{6}$/i.test(args[0])) color = [1,3,5].map(offset => parseInt(args[0].slice(offset,offset+2),16)/255) as typeof color;
     else if (op === pdfjs.OPS.setTextRenderingMode && args[0] === 3) throw new Error("PDF contains hidden OCR text. Remove the scanned text image or convert it to a native text PDF before translation.");
     else if (op === pdfjs.OPS.setTextRenderingMode && args[0] >= 4) throw new Error("PDF uses text as a clipping mask; this layout cannot be reconstructed safely.");
     else if (op === pdfjs.OPS.showText || op === pdfjs.OPS.showSpacedText) {
-      paints.push({ text: pdfjs.normalizeUnicode(args[0].filter((glyph: any) => typeof glyph === "object").map((glyph: any) => glyph.unicode ?? "").join("")), color: [...color], operator: i });
+      paints.push({ text: pdfjs.normalizeUnicode(args[0].filter((glyph: any) => typeof glyph === "object").map((glyph: any) => glyph.unicode ?? "").join("")), color: [...color], operator: i, origin });
+      origin = undefined;
     }
   }
   return paints;
@@ -174,14 +209,23 @@ async function extract() {
       const structuredContent=pdfParagraphStructure(content,structTree);
       const protectedText = protectPdfText({...structuredContent,items:markPdfCodePanels(structuredContent,areas,viewport.transform)}, structTree, paints,
         id => page.commonObjs.has(id) ? String(page.commonObjs.get(id).name ?? "") : "", number);
-      const outlined=pdfOutlinedText(ops,pdfjs.OPS,id=>page.commonObjs.get(id),protectedText.retained,number,protectedText.items);
+      const selectPaintGlyphs = (glyphs: any[], spans: PdfTextPaintSpan[]) => {
+        try {
+          return selectPdfPaintGlyphs(glyphs, spans, pdfjs.normalizeUnicode);
+        } catch (error) {
+          throw new Error(`PDF page ${number}: cannot separate protected glyphs in paint ${spans[0].operator}: ${errorDetails(error)}`, { cause: error });
+        }
+      };
+      for (const [operator, spans] of protectedText.partial) selectPaintGlyphs(ops.argsArray[operator][0], spans);
+      const outlined=pdfOutlinedText(ops,pdfjs.OPS,id=>page.commonObjs.get(id),protectedText.retained,number,protectedText.items,protectedText.partial);
       const decisions:Array<PdfSegmentationDecision&{line:number}>=[],offset=layout.blocks.length;
-      const blocks = pdfTextBlocks(protectedText.items, viewport, number,decision=>decisions.push({...decision,line:offset+decision.paragraph}),{visualRowsOnly:input.visualRowsOnly});
+      const labelOptions = {allowRotatedFigureLabels:true};
+      const blocks = pdfTextBlocks(protectedText.items, viewport, number,decision=>decisions.push({...decision,line:offset+decision.paragraph}),{...labelOptions,visualRowsOnly:input.visualRowsOnly});
       if(input.visualRowsOnly) {
         const groups=new Map<number,number[]>();
         pdfTextBlocks(protectedText.items,viewport,number,decision=>{
           const ids=groups.get(decision.paragraph)??[];ids.push(offset+decision.visualRow);groups.set(decision.paragraph,ids);
-        });
+        },labelOptions);
         layout.mechanicalParagraphs??=[];layout.mechanicalParagraphs.push(...groups.values());
       }
       segmentationPages.push({page:number,blocks:blocks.length,decisions});
@@ -230,6 +274,10 @@ async function extract() {
         throw new Error(`PDF page ${number}: rendered glyph ownership differs from extraction; protected export is unsafe.`);
       }
       const retainedRenderOps = new Set(paints.flatMap((paint, index) => protectedText.retained.has(paint.operator) ? [renderedPaints[index].index] : []));
+      const partialRenderSpans = new Map(paints.flatMap((paint, index) => {
+        const spans = protectedText.partial.get(paint.operator);
+        return spans ? [[renderedPaints[index].index, spans] as const] : [];
+      }));
       const originalPaths=ops.fnArray.flatMap((op,index)=>op===pdfjs.OPS.constructPath && ops.argsArray[index][2]?[{index,bounds:JSON.stringify(Array.from(ops.argsArray[index][2]))}]:[]);
       if(outlined.paired.size && (originalPaths.length!==renderedPaths.length || originalPaths.some((entry,index)=>entry.bounds!==renderedPaths[index].bounds))) {
         throw new Error(`PDF page ${number}: rendered outline ownership differs from extraction; safe export is unavailable.`);
@@ -256,8 +304,10 @@ async function extract() {
         const right=Math.min(viewport.width,Math.max(...boxes.map(box=>box[2]))),bottom=Math.min(viewport.height,Math.max(...boxes.map(box=>box[3])));
         return {x,y,width:right-x,height:bottom-y};
       };
-      const isolateInlineInk = async (own: number[], nominal: PdfBox, padding: number): Promise<PdfBox> => {
+      const isolateInlineInk = async (own: number[], nominal: PdfBox, padding: number, spans: PdfTextPaintSpan[]): Promise<PdfBox> => {
         const keepText=new Set(own.map(operator=>renderedPaints[paints.findIndex(paint=>paint.operator===operator)].index));
+        const fragmentSpans = new Map(own.flatMap(operator => protectedText.partial.has(operator)
+          ? [[renderedPaints[paints.findIndex(paint=>paint.operator===operator)].index, spans.filter(span=>span.operator===operator)] as const] : []));
         const keepPaths=new Set(own.flatMap(operator=>(outlined.owners.get(operator)??[]).map(index=>renderedPaths[originalPaths.findIndex(entry=>entry.index===index)].index)));
         const hidden: Array<{list:any;index:number;glyphs:any[]}> = [], hiddenPaths:Array<{list:any;index:number;args:any[]}>=[];
         const imageOps=new Set(Object.entries(pdfjs.OPS).filter(([name])=>/^(?:paint.*Image|shadingFill)/u.test(name)).map(([,code])=>code));
@@ -277,9 +327,11 @@ async function extract() {
               if(imageOps.has(op))return false;
               if(!textPaint.has(op))return true;
               if(op!==pdfjs.OPS.showText&&op!==pdfjs.OPS.showSpacedText)throw new Error(`PDF page ${number}: unsupported inline glyph operation.`);
-              if(!keepText.has(index)) {
+              const owned=fragmentSpans.get(index);
+              if(!keepText.has(index) || owned) {
                 const glyphs=list.argsArray[index][0];hidden.push({list,index,glyphs});
-                list.argsArray[index][0]=glyphs.map((glyph:any)=>typeof glyph==='object'?{...glyph,isInFont:false,fontChar:'',unicode:'',accent:null,operatorListId:hiddenGlyphId}:glyph);
+                const mask=owned?selectPaintGlyphs(glyphs,owned):undefined;
+                list.argsArray[index][0]=glyphs.map((glyph:any,i:number)=>typeof glyph==='object'&&!mask?.has(i)?{...glyph,isInFont:false,fontChar:'',unicode:'',accent:null,operatorListId:hiddenGlyphId}:glyph);
               }
               return true;
             }});
@@ -292,7 +344,7 @@ async function extract() {
           if ((left===0&&leftEdge>0)||(top===0&&topEdge>0)||(right===inkCanvas.width-1&&rightEdge<canvas.width)||(bottom===inkCanvas.height-1&&bottomEdge<canvas.height)) {
             for(const entry of hidden)entry.list.argsArray[entry.index][0]=entry.glyphs;
             for(const entry of hiddenPaths)entry.list.argsArray[entry.index]=entry.args;
-            return await isolateInlineInk(own,nominal,padding*2);
+            return await isolateInlineInk(own,nominal,padding*2,spans);
           }
           const sx=canvas.width/viewport.width,sy=canvas.height/viewport.height;
           return {x:(leftEdge+left)/sx,y:(topEdge+top)/sy,width:(right-left+1)/sx,height:(bottom-top+1)/sy};
@@ -305,14 +357,19 @@ async function extract() {
       const inlineInkCache=new Map<string,PdfBox>();
       for(const block of blocks)for(const fragment of block.inlineProtections??[]) {
         if(fragment.paintOperations.some(op=>!protectedText.retained.has(op)))throw new Error(`PDF page ${number}: inline protection does not own retained glyphs.`);
-        const key=fragment.paintOperations.join(',');
+        const shared=fragment.paintOperations.some(op=>protectedText.partial.has(op));
+        const spans=fragment.paintSpans??[];
+        if(shared&&fragment.paintOperations.some(op=>protectedText.partial.has(op)&&!spans.some(span=>span.operator===op))) {
+          throw new Error(`PDF page ${number}: inline protection is missing its shared paint glyphs.`);
+        }
+        const key=shared?JSON.stringify(spans):fragment.paintOperations.join(',');
         let box=inlineInkCache.get(key);
         if(!box) {
-          const recorded=nativeInkBox(fragment.paintOperations);
+          const recorded=shared?undefined:nativeInkBox(fragment.paintOperations);
           // Some font painters report a conservative whole-page bound. Measure
           // isolated native pixels explicitly rather than treating that as ink.
-          box=recorded.width>fragment.width+block.fontSize*4||recorded.height>fragment.height+block.fontSize*4
-            ?await isolateInlineInk(fragment.paintOperations,fragment,block.fontSize*2):recorded;
+          box=!recorded||recorded.width>fragment.width+block.fontSize*4||recorded.height>fragment.height+block.fontSize*4
+            ?await isolateInlineInk(fragment.paintOperations,fragment,block.fontSize*2,spans):recorded;
           inlineInkCache.set(key,box);
         }
         fragment.inkBox=box;
@@ -330,9 +387,10 @@ async function extract() {
             if(!intersects(box,obstacle))return [box];
             // A preceding/following visual row may overhang slightly into this
             // row. Preserve its full width and reserve that vertical ink edge.
-            if(fragment.y+fragment.height<=box.y || fragment.y>=box.y+box.height) {
-              const y=fragment.y<box.y?Math.max(box.y,obstacle.y+obstacle.height):box.y;
-              const bottom=fragment.y<box.y?box.y+box.height:Math.min(box.y+box.height,obstacle.y);
+            const inkCenter = inkBox.y + inkBox.height / 2;
+            if (inkCenter < box.y || inkCenter > box.y + box.height) {
+              const y=inkCenter<box.y?Math.max(box.y,obstacle.y+obstacle.height):box.y;
+              const bottom=inkCenter<box.y?box.y+box.height:Math.min(box.y+box.height,obstacle.y);
               return bottom>y?[{...box,y,height:bottom-y}]:[];
             }
             const left=Math.max(box.x,obstacle.x),right=Math.min(box.x+box.width,obstacle.x+obstacle.width);
@@ -356,14 +414,11 @@ async function extract() {
       const numericGlyphs = new Map<typeof blocks[number],Map<number,Set<number>>>();
       for(const block of blocks) {
         if(block.protection) {
-          const indexes=new Set((block.paintOperations??[]).flatMap(operator=>[
-            renderedPaints[paints.findIndex(paint=>paint.operator===operator)]?.index,
-            ...(outlined.owners.get(operator)??[]).map(pathIndex=>renderedPaths[originalPaths.findIndex(entry=>entry.index===pathIndex)]?.index)
-          ]).filter((index):index is number=>index!==undefined));
-          const bounds=[...indexes].filter(index=>ink&&index<ink.length&&!ink.isEmpty(index)).map(index=>({x:ink!.minX(index)*canvas.width/scale,y:ink!.minY(index)*canvas.height/scale,right:ink!.maxX(index)*canvas.width/scale,bottom:ink!.maxY(index)*canvas.height/scale}));
-          if(!bounds.length)throw new Error(`PDF page ${number}: protected source has no native ink geometry.`);
-          const x=Math.max(0,Math.min(...bounds.map(box=>box.x))),y=Math.max(0,Math.min(...bounds.map(box=>box.y))),right=Math.min(viewport.width,Math.max(...bounds.map(box=>box.right))),bottom=Math.min(viewport.height,Math.max(...bounds.map(box=>box.bottom)));
-          block.sourceInkBox={x,y,width:right-x,height:bottom-y};
+          const own = block.paintOperations??[];
+          const recorded = nativeInkBox(own);
+          block.sourceInkBox = recorded.width > block.width + block.fontSize * 4 || recorded.height > block.height + block.fontSize * 4
+            || own.some(operator=>protectedText.partial.has(operator))
+            ? await isolateInlineInk(own, block, block.fontSize * 2, block.paintSpans??[]) : recorded;
         }
         if(!block.protection && /^\d+$/u.test(block.text)) {
           const own = block.paintOperations ?? [];
@@ -394,38 +449,55 @@ async function extract() {
       }
       if(originalPaths.length!==renderedPaths.length||originalPaths.some((entry,index)=>entry.bounds!==renderedPaths[index].bounds))throw new Error(`PDF page ${number}: graphic paint ownership differs from extraction.`);
       const graphicPaints:Array<PdfBox&{operator:number}>=[];
+      type GraphicCrop = {operator:number;left:number;top:number;right:number;bottom:number};
+      const layers: GraphicCrop[][] = [];
       for(const [index,entry] of originalPaths.entries()) {
         if(outlined.paired.has(entry.index)||ops.argsArray[entry.index][0]===pdfjs.OPS.endPath)continue;
         const rendered=renderedPaths[index].index;
         if(!ink||rendered>=ink.length)throw new Error(`PDF page ${number}: native graphic ${entry.index} has no recorded geometry.`);
         if(ink.isEmpty(rendered))continue;
+        const crop = {operator:entry.index,left:Math.max(0,Math.floor(ink.minX(rendered)*canvas.width)-1),
+          top:Math.max(0,Math.floor(ink.minY(rendered)*canvas.height)-1),right:Math.min(canvas.width,Math.ceil(ink.maxX(rendered)*canvas.width)+1),
+          bottom:Math.min(canvas.height,Math.ceil(ink.maxY(rendered)*canvas.height)+1)};
+        const layer = layers.find(items=>items.every(other=>other.right<=crop.left||crop.right<=other.left||other.bottom<=crop.top||crop.bottom<=other.top));
+        if (layer) layer.push(crop);
+        else layers.push([crop]);
+      }
+      // Conservative PDF.js bounds are only used to schedule disjoint paints.
+      // Read each painter's actual alpha within that bound to assign ownership.
+      const imagePaintCodes = new Set(Object.entries(pdfjs.OPS).filter(([name])=>/^(?:paint.*Image|shadingFill)/u.test(name)).map(([,code])=>code));
+      for (const layer of layers) {
         checkCancelled();
-        // recordedBBoxes includes conservative stroke/filter padding. Measure
-        // the original painter itself so a table rule cannot claim a nearby
-        // variable, and a fraction bar cannot disappear as "decoration".
-        const left=Math.max(0,Math.floor(ink.minX(rendered)*canvas.width)-1),top=Math.max(0,Math.floor(ink.minY(rendered)*canvas.height)-1),right=Math.min(canvas.width,Math.ceil(ink.maxX(rendered)*canvas.width)+1),bottom=Math.min(canvas.height,Math.ceil(ink.maxY(rendered)*canvas.height)+1);
+        const left=Math.min(...layer.map(crop=>crop.left)),top=Math.min(...layer.map(crop=>crop.top));
+        const right=Math.max(...layer.map(crop=>crop.right)),bottom=Math.max(...layer.map(crop=>crop.bottom));
+        const visible = new Set(layer.map(crop=>crop.operator));
         const isolated=createCanvas(right-left,bottom-top),context=isolated.getContext('2d'),alteredPaths:Array<{list:any;index:number;args:any[]}>=[];
         let pathIndex=0;
         try {
           await renderPdfPage(page,{canvas:null,canvasContext:context as any,viewport:renderedViewport,transform:[1,0,0,1,-left,-top],background:'rgba(0,0,0,0)',annotationMode:pdfjs.AnnotationMode.DISABLE,
             operationsFilter:(operation,list)=>{
               const code=list.fnArray[operation];
-              if(textPaint.has(code)||Object.entries(pdfjs.OPS).some(([name,value])=>code===value&&/^(?:paint.*Image|shadingFill)/u.test(name)))return false;
+              if(textPaint.has(code)||imagePaintCodes.has(code))return false;
               if(code===pdfjs.OPS.constructPath&&list.argsArray[operation][2]) {
                 const original=originalPaths[pathIndex++];
                 if(!original||original.bounds!==JSON.stringify(Array.from(list.argsArray[operation][2])))throw new Error(`PDF page ${number}: isolated graphic stream changed.`);
-                if(original.index!==entry.index&&list.argsArray[operation][0]!==pdfjs.OPS.endPath){const args=list.argsArray[operation];alteredPaths.push({list,index:operation,args});list.argsArray[operation]=[pdfjs.OPS.endPath,...args.slice(1)];}
+                if(!visible.has(original.index)&&list.argsArray[operation][0]!==pdfjs.OPS.endPath){const args=list.argsArray[operation];alteredPaths.push({list,index:operation,args});list.argsArray[operation]=[pdfjs.OPS.endPath,...args.slice(1)];}
               }
               return true;
             }});
-          const pixels=context.getImageData(0,0,isolated.width,isolated.height).data;
-          let x0=isolated.width,y0=isolated.height,x1=-1,y1=-1;
-          for(let y=0;y<isolated.height;y++)for(let x=0;x<isolated.width;x++)if(pixels[(y*isolated.width+x)*4+3]){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
-          if(x1<0||pathIndex!==originalPaths.length)throw new Error(`PDF page ${number}: native graphic ${entry.index} cannot be isolated completely.`);
-          graphicPaints.push({operator:entry.index,x:(left+x0)/scale,y:(top+y0)/scale,width:(x1-x0+1)/scale,height:(y1-y0+1)/scale});
+          if(pathIndex!==originalPaths.length)throw new Error(`PDF page ${number}: incomplete isolated graphic stream.`);
+          for (const crop of layer) {
+            const width=crop.right-crop.left,height=crop.bottom-crop.top;
+            const pixels=context.getImageData(crop.left-left,crop.top-top,width,height).data;
+            let x0=width,y0=height,x1=-1,y1=-1;
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(pixels[(y*width+x)*4+3]){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
+            if(x1<0)throw new Error(`PDF page ${number}: native graphic ${crop.operator} cannot be isolated completely.`);
+            graphicPaints.push({operator:crop.operator,x:(crop.left+x0)/scale,y:(crop.top+y0)/scale,width:(x1-x0+1)/scale,height:(y1-y0+1)/scale});
+          }
         }finally{for(const hidden of alteredPaths)hidden.list.argsArray[hidden.index]=hidden.args;isolated.width=isolated.height=1;}
       }
-      const natives:Array<{id:string;box:PdfBox;kind:'math'|'code'}>=[];
+      graphicPaints.sort((a,b)=>a.operator-b.operator);
+      const natives: PdfGraphicNativeOwner[]=[];
       const nativeSources=new Map<string,{nativePathOperations?:number[]}>();
       const numericClipOwners=new Map<number,PdfBox>();
       for(const paint of graphicPaints)if([pdfjs.OPS.clip,pdfjs.OPS.eoClip].includes(ops.fnArray[paint.operator-1])) {
@@ -448,12 +520,32 @@ async function extract() {
         });
         if(fraction||numericClipOwners.has(block.line)) {
           block.protection='math';block.segmentation='protected';delete block.proseSegments;delete block.inlineProtections;
-          for(const operator of block.paintOperations??[]){protectedText.retained.add(operator);retainedRenderOps.add(renderedPaints[paints.findIndex(paint=>paint.operator===operator)].index);}
+          for (const operator of block.paintOperations??[]) {
+            const index=renderedPaints[paints.findIndex(paint=>paint.operator===operator)].index;
+            const shared = partialRenderSpans.get(index);
+            if (shared) partialRenderSpans.set(index, [...shared, ...(block.paintSpans??[]).filter(span=>span.operator===operator)]);
+            protectedText.retained.add(operator);
+            retainedRenderOps.add(index);
+          }
         }
       }
       for(let index=0;index<blocks.length;index++) {
         const block=blocks[index];
-        for(const node of block.inlineProtections??[]){natives.push({id:node.token,box:unionBox(node,node.inkBox!),kind:node.kind});nativeSources.set(node.token,node);}
+        for (const node of block.inlineProtections??[]) {
+          let box = unionBox(node, node.inkBox!);
+          if (node.kind === 'math') {
+            const first = Math.min(...node.paintOperations), last = Math.max(...node.paintOperations);
+            const pixel = 1 / scale;
+            for (const paint of graphicPaints) {
+              // A rule drawn between the formula glyphs can reach the outer
+              // antialiased pixel beyond their nominal advance bounds.
+              if (paint.operator > first && paint.operator < last && paint.height <= 1 && paint.width > paint.height
+                && intersects(box, paint) && paint.x >= box.x - pixel && paint.x + paint.width <= box.x + box.width + pixel
+                && paint.y >= box.y - pixel && paint.y + paint.height <= box.y + box.height + pixel) box = unionBox(box, paint);
+            }
+          }
+          natives.push({id:node.token,box,kind:node.kind});nativeSources.set(node.token,node);
+        }
         if(block.protection) {
           const group=[block];
           while(index+1<blocks.length&&blocks[index+1].protection===block.protection&&blocks[index+1].y<=group.at(-1)!.y+group.at(-1)!.height+block.fontSize*2)group.push(blocks[++index]);
@@ -464,14 +556,27 @@ async function extract() {
           if(block.protection==='math'&&group.length>1)for(const paint of graphicPaints)if(paint.height<=1&&paint.width>paint.height
             &&paint.operator>Math.min(...operators)&&paint.operator<Math.max(...operators)&&paint.y>=box.y&&paint.y+paint.height<=box.y+box.height
             &&paint.x>=box.x-block.fontSize*2&&paint.x+paint.width<=box.x+box.width+block.fontSize*2)box=unionBox(box,paint);
-          const id=`native:${block.line}`;natives.push({id,box,kind:block.protection});nativeSources.set(id,block);
+          const id=`native:${block.line}`;
+          const scalarLine=group.length===1&&block.protection==='math'&&isPdfPlotScalar(block.text)?block.line:undefined;
+          natives.push({id,box,kind:block.protection,scalarLine});nativeSources.set(id,block);
         }
       }
       const graphicInput={page:number,width:viewport.width,height:viewport.height,paints:graphicPaints,textBlocks:blocks,rasterReferences:images,natives,tableRegions:pdfSourceTables(blocks)};
       await atomic(path.join(directory,`graphic-ownership-${number}.json`),JSON.stringify({input:graphicInput}));
       const graphics=classifyPdfGraphicRegions(graphicInput);
+      for (const block of blocks) if (block.rotated) {
+        const matches = graphics.references.filter(ref=>ref.captionLine!==undefined && block.y>=ref.y-block.fontSize
+          && block.y+block.height<=ref.y+ref.height+block.fontSize && block.x>=ref.x-block.fontSize*2
+          && block.x+block.width<=ref.x+ref.width+block.fontSize*2);
+        if (matches.length!==1) throw new Error(`PDF page ${number} L${block.line}: rotated label has no unique source figure.`);
+        delete block.rotated;
+      }
       await atomic(path.join(directory,`graphic-ownership-${number}.json`),JSON.stringify({input:graphicInput,result:graphics}));
       for(const owner of graphics.nativeOwners)nativeSources.get(owner.id)!.nativePathOperations=owner.paintOperations;
+      for (const block of blocks) for (const node of block.inlineProtections??[]) {
+        const paths = graphicPaints.filter(paint => node.nativePathOperations?.includes(paint.operator));
+        if (paths.length) node.inkBox = paths.reduce(unionBox, node.inkBox!);
+      }
       layout.references.push(...graphics.references);
       const graphicMetadata={graphicOperations:graphicPaints.map(paint=>paint.operator),tableRules:graphics.tableRuleOwners};
       const hiddenRenderPaths=new Set(originalPaths.flatMap((entry,index)=>outlined.hidden.has(entry.index)?[renderedPaths[index].index]:[]));
@@ -487,10 +592,13 @@ async function extract() {
             }
             const keep = retainedRenderOps.has(index);
             fonts.forEach((font, i) => Object.defineProperty(font, "missingFile", { value: keep ? missingFiles[i] : false, configurable: true }));
-            if (!keep) {
+            const spans = partialRenderSpans.get(index);
+            if (spans || !keep) {
               const glyphs = list.argsArray[index][0];
               altered.push({ list, index, glyphs });
-              list.argsArray[index][0] = glyphs.map((glyph: any) => typeof glyph === "object" ? { ...glyph, isInFont: false, operatorListId:hiddenGlyphId } : glyph);
+              const mask = spans ? selectPaintGlyphs(glyphs, spans) : undefined;
+              list.argsArray[index][0] = glyphs.map((glyph: any, i: number) => typeof glyph === "object" && !mask?.has(i)
+                ? { ...glyph, isInFont: false, operatorListId: hiddenGlyphId, ...(mask && { fontChar: "", unicode: "", accent: null }) } : glyph);
             }
             return true;
           } });
@@ -503,10 +611,11 @@ async function extract() {
       const backgroundPath = path.join(directory, `background-${number}.png`);
       await atomic(backgroundPath, background);
       layout.pages.push({ page: number, width: viewport.width, height: viewport.height, previewPath, previewHash: digest(preview), backgroundPath, backgroundHash: digest(background),...graphicMetadata });
-      const figureGroups=discoverPdfFigureGroups(number,images,blocks).map(({box,...group})=>({...group,...box}));
+      const figureGroups=[...discoverPdfFigureGroups(number,images,blocks).map(({box,...group})=>({...group,...box})), ...graphics.figureGroups];
       layout.figureGroups??=[];layout.figureGroups.push(...figureGroups);
-      for(const line of figureGroups.flatMap(group=>group.physicalLines)) {
-        const block=blocks.find(block=>block.line===line)!;
+      const figureLines=new Set(figureGroups.flatMap(group=>group.physicalLines));
+      for(const block of blocks) {
+        if(!figureLines.has(block.line)){delete block.figureSymbol;continue;}
         block.protection='math';block.segmentation='protected';delete block.proseSegments;delete block.inlineProtections;
       }
       // Numbers keep their original glyphs in an isolated transparent layer.
@@ -611,16 +720,16 @@ async function extract() {
 
 /** Rebind reference glyph ownership from the hash-checked original; render a
  * transparent layer at full page size, so italic overhang cannot be cropped. */
-async function referenceProseInk(page: any, number: number, boundBlocks: PdfLayout['blocks'], selectedRows: Set<number>, inline: {tokens:Set<string>;nativeRows?:boolean;includeImages?:Set<string>}) {
+async function referenceProseInk(page: any, number: number, boundBlocks: PdfLayout['blocks'], selectedRows: Set<number>, inline: {tokens:Set<string>;nativeRows?:boolean;includeImages?:Set<string>;includePaths?:number[]}) {
   const viewport=page.getViewport({scale:1}),content=await page.getTextContent({includeMarkedContent:true});
   const ops=await page.getOperatorList({annotationMode:pdfjs.AnnotationMode.DISABLE}),structure=await page.getStructTree(),paints=textColors(ops);
   const {areas,imagePaints}=imageReferences(ops,viewport,number),structured=pdfParagraphStructure(content,structure);
   const protectedText=protectPdfText({...structured,items:markPdfCodePanels(structured,areas,viewport.transform)},structure,paints,
     id=>page.commonObjs.has(id)?String(page.commonObjs.get(id).name??''):'',number);
-  const outlined=pdfOutlinedText(ops,pdfjs.OPS,id=>page.commonObjs.get(id),protectedText.retained,number,protectedText.items);
-  let blocks=pdfTextBlocks(protectedText.items,viewport,number);
+  const outlined=pdfOutlinedText(ops,pdfjs.OPS,id=>page.commonObjs.get(id),protectedText.retained,number,protectedText.items,protectedText.partial);
+  let blocks=pdfTextBlocks(protectedText.items,viewport,number,undefined,{allowRotatedFigureLabels:true});
   const matches=(candidate:typeof blocks)=>candidate.length===boundBlocks.length&&candidate.every((block,index)=>block.text===boundBlocks[index].text);
-  if(!matches(blocks))blocks=pdfTextBlocks(protectedText.items,viewport,number,undefined,{visualRowsOnly:true});
+  if(!matches(blocks))blocks=pdfTextBlocks(protectedText.items,viewport,number,undefined,{visualRowsOnly:true,allowRotatedFigureLabels:true});
   if(!matches(blocks))throw new Error(`PDF page ${number}: reference glyph ownership differs from its bound source.`);
   for(const id of inline.includeImages??[])if(!imagePaints.some(paint=>paint.id===id))throw new Error(`PDF page ${number}: raster paint ownership is missing for ${id}.`);
   const selected=blocks.filter((_,index)=>selectedRows.has(boundBlocks[index].line));
@@ -638,6 +747,7 @@ async function referenceProseInk(page: any, number: number, boundBlocks: PdfLayo
     ...(inline.nativeRows&&selectedRows.has(block.line)?block.nativePathOperations??[]:[]),
     ...(block.inlineProtections??[]).filter(node=>inline.tokens.has(node.token)).flatMap(node=>node.nativePathOperations??[])
   ]);
+  nativePaths.push(...(inline.includePaths??[]));
   for(const operator of nativePaths)if(ops.fnArray[operator]!==pdfjs.OPS.constructPath||ops.argsArray[operator][0]===pdfjs.OPS.endPath)throw new Error(`PDF page ${number}: native graphic identity changed.`);
   const keptPaths=new Set([...nativePaths,...[...spans.keys()].flatMap(operator=>outlined.owners.get(operator)??[])]);
   if(inline.nativeRows)for(const [operator,owned] of spans)if(outlined.owners.get(operator)?.length
@@ -692,12 +802,16 @@ async function exportPdf() {
   if(digest(await readFile(layout.originalPath))!==layout.originalHash||digest(await readFile(layout.sourcePath))!==layout.sourceHash)throw new Error('PDF source or projection changed. Regenerate the review before exporting.');
   if(input.lines.length!==layout.blocks.length||input.lines.some((line,index)=>typeof line!=='string'||/[\r\n]/u.test(line)||layout.blocks[index].text.trim()&&!line.trim()))throw new Error('PDF export requires one non-empty translated line per source block, without extra physical line breaks.');
   const references=new Set(pdfReferenceSections(layout).protectedLines.map(row=>row.line));
-  const bundledFont=fontkit.create(await readFile(input.fontPath));
+  const bundledFonts=(await Promise.all([readFile(input.fontPath),readFile(input.fallbackFontPath)])).map(bytes=>fontkit.create(bytes));
   for(const block of layout.blocks) {
-    if((block.protection||references.has(block.line))&&input.lines[block.line-1]!==block.text)throw new Error(`PDF page ${block.page} L${block.line}: protected ${block.protection??'reference'} must remain exactly identical to its source.`);
-    try{splitPdfInlineTranslation(block.text,input.lines[block.line-1]);}catch(error){throw new Error(`PDF page ${block.page} L${block.line}: ${errorDetails(error)}`);}
-    if(!block.protection&&!references.has(block.line))for(const character of splitPdfInlineTranslation(block.text,input.lines[block.line-1]).join('').replace(/[\u2028\u2029]/gu,' ')) {
-      if(!bundledFont.hasGlyphForCodePoint(character.codePointAt(0)!))throw new Error(`PDF L${block.line}: bundled font cannot render ${JSON.stringify(character)}.`);
+    const protectedBlock=block.protection||references.has(block.line),translation=input.lines[block.line-1];
+    if(protectedBlock&&translation!==block.text)throw new Error(`PDF page ${block.page} L${block.line}: protected ${block.protection??'reference'} must remain exactly identical to its source.`);
+    let prose: string[];
+    try{prose=splitPdfInlineTranslation(block.text,translation);}catch(error){throw new Error(`PDF page ${block.page} L${block.line}: ${errorDetails(error)}`);}
+    if(protectedBlock)continue;
+    for(const character of prose.join('').replace(/[\u2028\u2029]/gu,' ')) {
+      const codePoint=character.codePointAt(0)!;
+      if(!bundledFonts.some(font=>font.hasGlyphForCodePoint(codePoint)))throw new Error(`PDF L${block.line}: bundled fonts cannot render ${JSON.stringify(character)}.`);
     }
   }
   const original=await openPdf(layout.originalPath);
@@ -758,9 +872,12 @@ async function exportPdf() {
         // previews also contain foreign PDF prose/formulas and cannot be used.
         // Vector references retain the extraction proof that their crop has no
         // foreign body/native overlap.
-        const vector='kind' in ref&&ref.kind==='vector',ownedRows='physicalLines' in ref?ref.physicalLines:[];
-        const rasterIds=new Set('referenceIds' in ref?ref.referenceIds:[ref.id]);
-        const source=vector?bytes:await referenceProseInk(await original.pdf.getPage(ref.page),ref.page,physical.filter(block=>block.page===ref.page),new Set(ownedRows),{tokens:new Set(),nativeRows:true,includeImages:rasterIds});
+        const ownedRows='physicalLines' in ref?ref.physicalLines:[];
+        const members='referenceIds' in ref?ref.referenceIds.map(id=>layout.references.find(member=>member.id===id)!):[ref];
+        const includeImages=new Set(members.filter(member=>member.kind!=='vector').map(member=>member.id));
+        const includePaths=members.flatMap(member=>member.kind==='vector'?member.paintOperations??[]:[]);
+        const source=await referenceProseInk(await original.pdf.getPage(ref.page),ref.page,physical.filter(block=>block.page===ref.page),
+          new Set(ownedRows),{tokens:new Set(),nativeRows:ownedRows.length>0,includeImages,includePaths});
         const image=await loadImage(Buffer.from(source)),sx=image.width/page.width,sy=image.height/page.height,left=Math.max(0,Math.floor(ref.x*sx)),top=Math.max(0,Math.floor(ref.y*sy)),right=Math.min(image.width,Math.ceil((ref.x+ref.width)*sx)),bottom=Math.min(image.height,Math.ceil((ref.y+ref.height)*sy));
         const canvas=createCanvas(right-left,bottom-top);
         try{canvas.getContext('2d').drawImage(image,left,top,canvas.width,canvas.height,0,0,canvas.width,canvas.height);return imageValue(encodePdfPng(canvas),canvas.width/sx,canvas.height/sy);}finally{canvas.width=canvas.height=1;}
@@ -768,7 +885,7 @@ async function exportPdf() {
     });
     checkCancelled();
     const htmlPath=input.outputPath.replace(/\.pdf$/iu,'.html'),documentPath=input.outputPath.replace(/\.pdf$/iu,'.document.json');
-    await atomic(htmlPath,renderPdfReflowHtml(document,pathToFileURL(input.fontPath).href));
+    await atomic(htmlPath,renderPdfReflowHtml(document,pathToFileURL(input.fontPath).href,pathToFileURL(input.fallbackFontPath).href));
     await atomic(documentPath,JSON.stringify(document));
     return {outputPath:input.outputPath,htmlPath,documentPath,sourcePages:layout.pages.length,sourceLines:layout.blocks.length,structure:{nodes:document.nodes.length,nativeImages:nativeAssets.size,inlineGlyphs:inlineAssets.size,figures:document.nodes.filter(node=>node.type==='figure').length}};
   }finally{await original.destroy();}

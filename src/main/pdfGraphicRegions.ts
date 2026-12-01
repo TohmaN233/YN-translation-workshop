@@ -1,7 +1,7 @@
-import type { PdfBox, PdfReference, PdfTextBlock } from './pdfTypes.ts';
+import type { PdfBox, PdfFigureGroup, PdfReference, PdfTextBlock } from './pdfTypes.ts';
 
 export interface PdfGraphicPaint extends PdfBox { operator: number }
-export interface PdfGraphicNativeOwner { id: string; box: PdfBox; kind: 'math' | 'code' }
+export interface PdfGraphicNativeOwner { id: string; box: PdfBox; kind: 'math' | 'code'; scalarLine?: number }
 export interface PdfGraphicTableRegion { id?: string; firstSourceLine?: number; captionLine?: number; sourceLines: number[]; box: PdfBox }
 export interface PdfGraphicTableOwner extends PdfGraphicTableRegion {
   id: string;
@@ -27,6 +27,7 @@ export interface PdfGraphicRegionsResult {
   references: PdfVectorGraphicReference[];
   tableRuleOwners: PdfGraphicTableOwner[];
   nativeOwners: Array<{ id: string; paintOperations: number[] }>;
+  figureGroups: PdfFigureGroup[];
 }
 
 const ADJACENCY = 2;
@@ -40,6 +41,10 @@ const overlaps = (a: PdfBox, b: PdfBox, padding = 0) => a.x < b.x + b.width + pa
   && a.y < b.y + b.height + padding && b.y < a.y + a.height + padding;
 const formalCaption = (text: string) => /^(?:Figure|Fig\.?|Table|图|表)\s*\d+[A-Za-z]?\s*[:.：．]/iu.test(text.trim());
 const tableCaption = (text: string) => /^(?:Table|表)\s*\d+[A-Za-z]?\s*[:.：．]/iu.test(text.trim());
+export const isPdfPlotScalar = (text: string) => /^[+−-]?\d+(?:\.\d+)?$/u.test(text.trim());
+export const isPdfPlotNumericLabels = (text: string) => text.trim().split(/\s+/u).every(isPdfPlotScalar);
+export const isPdfVectorLabel = (block: PdfTextBlock) => block.protection !== 'code' && !block.inlineProtections?.length
+  && (isPdfPlotNumericLabels(block.text) || block.figureSymbol === true);
 const thinRule = (box: PdfBox) => Math.min(box.width, box.height) <= 2 && Math.max(box.width, box.height) >= 4;
 const horizontalRule = (box: PdfBox) => box.height <= 2 && box.width >= Math.max(4, box.height * 4);
 
@@ -109,20 +114,24 @@ export function classifyPdfGraphicRegions(input: PdfGraphicRegionsInput): PdfGra
     const conservativePage = ink && ink.x <= 2 && ink.y <= 2 && ink.width >= input.width - 2 && ink.height >= input.height - 2;
     return [ink && !conservativePage ? ink : block];
   }
+  function nearbyCaptions(box: PdfBox): PdfTextBlock[] {
+    return blocks.filter(block => formalCaption(block.text) && box.x < block.x + block.width && block.x < box.x + box.width
+      && Math.max(0, block.y - (box.y + box.height), box.y - (block.y + block.height)) <= Math.max(24, block.fontSize * 3));
+  }
+  const figureCaptionBelow = (box: PdfBox, caption: PdfTextBlock) => !tableCaption(caption.text) && caption.y >= box.y + box.height;
+  const plotFrames = groups.filter(group => nearbyCaptions(group.box).some(caption=>figureCaptionBelow(group.box,caption)));
   const nativeRegions = new Map<string, { kind: 'math' | 'code'; box: PdfBox }>();
   for (const native of input.natives ?? []) {
     checkBox(native.box, `native ${native.id}`);
     if (!native.id || !['math', 'code'].includes(native.kind)) fail('invalid native owner.');
+    const scalar = native.scalarLine===undefined?undefined:blocks.find(block=>block.line===native.scalarLine);
+    if (scalar?.protection==='math' && isPdfPlotScalar(scalar.text) && plotFrames.some(frame=>contains(frame.box,scalar))) continue;
     const prior = nativeRegions.get(native.id);
     if (prior && prior.kind !== native.kind) fail(`native ${native.id} has conflicting kinds.`);
     nativeRegions.set(native.id, { kind: native.kind, box: prior ? union([prior.box, native.box]) : native.box });
   }
   const nativeOwners = new Map<string, number[]>(), assigned = new Set<number>();
   const nativeCandidates = (group: PaintGroup) => [...nativeRegions].filter(([, native]) => group.boxes.every(box => contains(native.box, box)));
-  function nearbyCaptions(box: PdfBox): PdfTextBlock[] {
-    return blocks.filter(block => formalCaption(block.text) && block.x < box.x + box.width && box.x < block.x + block.width
-      && Math.max(0, block.y - (box.y + box.height), box.y - (block.y + block.height)) <= Math.max(24, (block.fontSize ?? 11) * 3));
-  }
   function parallelColumns(cells: PdfTextBlock[]): boolean {
     const eligible = (cell: PdfTextBlock) => cell.segmentation === 'parallel-region' || cell.protection === 'math';
     return cells.some((left, index) => cells.slice(index + 1).some(right => eligible(left) && eligible(right)
@@ -260,25 +269,42 @@ export function classifyPdfGraphicRegions(input: PdfGraphicRegionsInput): PdfGra
     const partial = [...nativeRegions].filter(([, region]) => group.boxes.some(box => overlaps(region.box, box)));
     if (partial.length) fail(`operator ${group.operator} crosses native bounds ${partial.map(([id]) => id).join(', ')}.`);
   }
-  const references: PdfVectorGraphicReference[] = [];
+  const references: PdfVectorGraphicReference[] = [], labelCandidates: Array<{ref: PdfVectorGraphicReference; caption: PdfTextBlock; labels: PdfTextBlock[]}> = [];
   for (const component of components(groups.filter(group => !assigned.has(group.operator)))) {
     const operators = component.map(group => group.operator), box = union(component.map(group => group.box));
-    // Rendering a vector-only crop together with separately translated labels
-    // must never duplicate or omit overlay text. Compare measured prose and
-    // inline ink rather than the whitespace-filled paragraph union envelope.
     const overlay = blocks.filter(block => textInkBoxes(block).some(ink => overlaps(box, ink)));
-    if (overlay.length) fail(`operators ${operators.join(', ')} overlap source text L${overlay.map(block => block.line).join(', L')}.`);
     const raster = rasters.filter(ref => overlaps(box, ref));
     if (raster.length) fail(`operators ${operators.join(', ')} overlap raster references ${raster.map(ref => ref.id).join(', ')}.`);
     const captions = nearbyCaptions(box);
     if (captions.length > 1) fail(`operators ${operators.join(', ')} have competing formal captions L${captions.map(block => block.line).join(', L')}.`);
     const caption = captions[0];
-    references.push({ id: `p${input.page}-vector${references.length + 1}`, page: input.page, ...box, kind: 'vector', paintOperations: operators,
-      ...(caption ? { caption: caption.text, captionLine: caption.line } : {}) });
+    const plot = caption && figureCaptionBelow(box,caption);
+    if (overlay.length && !plot) {
+      const evidence = operators.length <= 8 ? operators.join(', ') : `${operators.slice(0,8).join(', ')} and ${operators.length - 8} more`;
+      fail(`operators ${evidence} overlap source text L${overlay.map(block => block.line).join(', L')}.`);
+    }
+    const ref: PdfVectorGraphicReference = { id: `p${input.page}-vector${references.length + 1}`, page: input.page, ...box, kind: 'vector', paintOperations: operators,
+      ...(caption ? { caption: caption.text, captionLine: caption.line } : {}) };
+    references.push(ref);
+    // A short string alone does not make a figure label. Keep standalone notation
+    // with the enclosing captioned figure while reflowing descriptive text.
+    if (plot) {
+      const labels = overlay.filter(block => isPdfVectorLabel(block) && !/^(?:TD|TH):/u.test(block.sourceScope ?? '')
+        && contains(box, block, block.fontSize) && block.y + block.height <= caption.y);
+      if (labels.length) labelCandidates.push({ref,caption,labels});
+    }
     for (const operator of operators) { if (assigned.has(operator)) fail(`operator ${operator} has multiple owners.`); assigned.add(operator); }
+  }
+  const claims = new Map<number,number>();
+  for (const {labels} of labelCandidates) for (const {line} of labels) claims.set(line,(claims.get(line)??0)+1);
+  const figureGroups: PdfFigureGroup[] = [];
+  for (const {ref,caption,labels} of labelCandidates) {
+    const owned=labels.filter(block=>claims.get(block.line)===1);
+    if (owned.length) figureGroups.push({id:`${ref.id}-labels`,page:input.page,referenceIds:[ref.id],
+      physicalLines:owned.map(block=>block.line),captionLine:caption.line,...union([ref,...owned])});
   }
   if (assigned.size !== grouped.size) fail('not every visible paint operation has an owner.');
   return { references, tableRuleOwners: tableRegions.filter(table => tableOwners.has(table.id!)).map(table => ({ ...table, id: table.id!, firstSourceLine: table.firstSourceLine!, rows: table.rows!,
     paintOperations: tableOwners.get(table.id!)!, horizontalRuleOperations: tableOwners.get(table.id!)!.filter(operator => horizontalRule(union(grouped.get(operator)!))) })),
-    nativeOwners: [...nativeOwners].map(([id, paintOperations]) => ({ id, paintOperations })) };
+    nativeOwners: [...nativeOwners].map(([id, paintOperations]) => ({ id, paintOperations })), figureGroups };
 }

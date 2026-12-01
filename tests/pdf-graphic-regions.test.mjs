@@ -68,6 +68,16 @@ assert.throws(() => classifyPdfGraphicRegions({ ...base, paints: [paint(8, 100, 
 const fragmentedOperator = { ...base, paints: [paint(4, 10, 10, 20, 20), paint(4, 400, 500, 20, 20)] };
 exactOwnership(fragmentedOperator, classifyPdfGraphicRegions(fragmentedOperator));
 assert.equal(classifyPdfGraphicRegions(fragmentedOperator).references.length, 1, 'One original operator cannot be rendered by two separate owners.');
+const layeredDiagrams = { ...base, paints: [paint(81, 100, 100, 2, 2), paint(81, 230, 200, 2, 2),
+  paint(82, 125, 107, 2, 2), paint(82, 240, 209, 2, 2)],
+  textBlocks: [block(1, 'Figure 8: Overlay geometry.', 102, 223, 140),
+    block(2, 'q', 146, 150, 7, 11, {figureSymbol:true}),
+    block(3, 'w', 103, 126, 7, 11, {figureSymbol:true})] };
+const layered = classifyPdfGraphicRegions(layeredDiagrams);
+assert.equal(layered.references.length, 2);
+assert.deepEqual(layered.figureGroups.map(group=>group.physicalLines), [[3]],
+  'a label covered by competing graphics stays writable, while a uniquely owned symbol travels with its figure');
+exactOwnership(layeredDiagrams, layered);
 assert.throws(() => classifyPdfGraphicRegions({ ...base, paints: [paint(1, 10, 10, 20, 0)] }), /invalid visible ink bounds/, 'Zero-height input is an invalid measurement, not an ignorable stroke.');
 
 const notation = { ...base, paints: [paint(20, 95, 90, 230, .3), paint(21, 95, 150, 230, .3)], tableRegions: [],

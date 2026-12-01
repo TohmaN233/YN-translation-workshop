@@ -1,4 +1,4 @@
-# PDF export font
+# PDF export fonts
 
 `NotoSansSC-Regular.ttf` is a static weight-400 instance of Google Fonts' Noto Sans SC variable font:
 
@@ -17,4 +17,6 @@ instantiateVariableFont(font, {"wght": 400}, inplace=True).save("NotoSansSC-Regu
 
 Static font SHA256: `8d3ab552c1aa03ad0d752aef470474b9ce0a57ab1b76f67d115119479cb8203b`.
 
-The complete font is embedded: pdf-lib/fontkit subset output did not preserve all Chinese glyphs in Poppler verification.
+`NotoSans-Regular.ttf` is the unchanged hinted regular TTF from the [Noto Sans v2.015 release](https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015). It supplies additional Latin glyphs and combining marks to the PDF font stack. The SIL Open Font License 1.1 is included in `OFL-NotoSans.txt`.
+
+SHA256: `478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823`.

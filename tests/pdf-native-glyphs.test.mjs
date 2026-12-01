@@ -83,6 +83,49 @@ try {
     sourceCanvas.getContext('2d').getImageData(Math.round(numericBox.x*2),Math.round(numericBox.y*2),sharedInk.width,sharedInk.height).data,'shared-paint numeric pixels match the source exactly');
   assert.ok(sharedInk.width<20,'the asset must not include the neighboring prose');
 
+  const formulaPdf = await PDFDocument.create();
+  const formulaPage = formulaPdf.addPage([440, 200]);
+  const formulaFont = await formulaPdf.embedFont(StandardFonts.Helvetica);
+  const formulaFontKey = formulaPage.node.newFontDictionary('SharedFormula', formulaFont.ref);
+  const formulaPaint = PDFArray.withContext(formulaPdf.context);
+  for (const run of ['Read the value', -800, 'n = 7', -800, 'before proceeding']) {
+    formulaPaint.push(typeof run === 'number' ? PDFNumber.of(run) : formulaFont.encodeText(run));
+  }
+  formulaPage.pushOperators(beginText(), setFontAndSize(formulaFontKey, 12), setTextMatrix(1, 0, 0, 1, 40, 100),
+    PDFOperator.of(PDFOperatorNames.ShowTextAdjusted, [formulaPaint]), endText());
+  const formulaProject = path.join(root, 'shared-formula');
+  const formulaPath = path.join(root, 'shared-formula.pdf');
+  await writeFile(formulaPath, await formulaPdf.save());
+  const formulaSource = await preparePdfDocument(formulaPath, path.join(formulaProject, '.translation-workshop'));
+  const formulaLayout = await readPdfLayout(formulaSource.sourcePath, formulaProject);
+  const [formulaBlock] = formulaLayout.blocks;
+  const [formula] = formulaBlock.inlineProtections;
+  assert.equal(formula.text, 'n = 7');
+  assert.equal(formulaBlock.text, `Read the value${formula.token}before proceeding`);
+  const formulaPreview = await loadImage(await readFile(formulaLayout.pages[0].previewPath));
+  const formulaBackground = await loadImage(await readFile(formulaLayout.pages[0].backgroundPath));
+  const pixels = image => {
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return context;
+  };
+  const previewPixels = pixels(formulaPreview);
+  const backgroundPixels = pixels(formulaBackground);
+  const box = formula.inkBox;
+  const bounds = [Math.floor(box.x * 2), Math.floor(box.y * 2), Math.ceil(box.width * 2), Math.ceil(box.height * 2)];
+  assert.deepEqual(backgroundPixels.getImageData(...bounds).data, previewPixels.getImageData(...bounds).data,
+    'the formula keeps its exact native ink inside the mixed paint');
+  const hasInk = data => data.some((value, index) => index % 4 !== 3 && value < 255);
+  assert.ok(hasInk(previewPixels.getImageData(...bounds).data));
+  assert.ok(hasInk(previewPixels.getImageData(80, 160, 100, 58).data));
+  assert.ok(!hasInk(backgroundPixels.getImageData(80, 160, 100, 58).data), 'the source prose is removed');
+  const formulaExport = await createTranslatedPdf({ templatePath: formulaPath, sourcePath: formulaSource.sourcePath,
+    projectRoot: formulaProject, translatedLines: [`请先读取 ${formula.token}，再继续。`] });
+  const formulaDocument = JSON.parse(await readFile(formulaExport.documentPath, 'utf8'));
+  assert.ok(JSON.stringify(formulaDocument.nodes).includes('data:image/png;base64,'), 'the reflow document includes the isolated formula');
+  assert.ok((await readFile(formulaExport.outputPath)).length > 0, 'Chromium prints the translated PDF');
+
   const clipped=await PDFDocument.create(),clippedPage=clipped.addPage([200,200]),clippedFont=await clipped.embedFont(StandardFonts.Helvetica);
   const clippedKey=clippedPage.node.newFontDictionary('Clipped',clippedFont.ref);
   const operation=(name,...args)=>PDFOperator.of(name,args.map(PDFNumber.of));

@@ -9,7 +9,7 @@ import {createModels,fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} fr
 import {PiNativeSessionService} from '../src/main/agent/piNative/sessionService.ts';
 import {PiSessionRepository} from '../src/main/agent/piNative/sessionRepository.ts';
 import {readSessionEntries,getOpenDiskSession} from '../src/main/agent/piNative/sessionAccess.ts';
-import {configurePdfStructurePreparation,withPdfPreparationContext,pdfStructureDigest} from '../src/main/pdfStructurePreparation.ts';
+import {configurePdfStructurePreparation,withPdfPreparationContext,pdfStructureDigest,PDF_STRUCTURE_PROMPT_VERSION} from '../src/main/pdfStructurePreparation.ts';
 import {readPdfLayout,preflightPdfRequest} from '../src/main/pdfDocuments.ts';
 import {pdfProtectionHash} from '../src/main/pdfTypes.ts';
 import {pdfAuditGlobalPreparedHash,auditOwnerKey} from '../src/main/pdfAuditPackets.ts';
@@ -143,20 +143,29 @@ if(scenario&&!scenarios.includes(scenario))throw Error('Unknown scoped native fi
 for(const mode of scenarios.filter(mode=>!scenario||mode===scenario)){
  const f=await fixture(mode);
  try{
-  const fails=['negative-unchanged','context-not-core','stop-after-submit','unsupported','worker-invalid-correction-repeat'].includes(mode),generation=f.generate();let rejected;
-  if(fails)rejected=assert.rejects(generation,error=>{assert.match(error.message,/rejected draft|successful submitPdfStructureAudit|unsupported|progress|correction|abort|cancel|stopped/i);if(mode==='worker-invalid-correction-repeat')assert.match(error.message,/repeated without progress: PDF structure plan: preserved paragraph claims writable prose IDs/);return true;});
+  const fails=mode==='stop-after-submit',generation=f.generate();let rejected;
+  const advisoryMode=['negative-unchanged','context-not-core','unsupported','worker-invalid-correction-repeat'].includes(mode);
+  if(fails)rejected=assert.rejects(generation,/abort|cancel|stopped/i);
   if(['delayed-final','stop-after-submit'].includes(mode)){
    await bounded(f.entered.promise,'last real native scope did not reach post-submit final turn');await noHtml(f);assert.equal(f.service.hasActiveWork(f.root),true);
    if(mode==='stop-after-submit')f.controller.abort(new DOMException('Stop current audit scope','AbortError'));
    let settled=false;generation.then(()=>{settled=true;},()=>{settled=true;});await new Promise(resolve=>setImmediate(resolve));assert.equal(settled,false,'typed submit alone does not complete the native request');f.release.resolve();
   }
-  if(fails){await bounded(rejected,'negative scoped preparation did not settle');await noHtml(f);
+  if(fails){await bounded(rejected,'cancelled scoped preparation did not settle');await noHtml(f);}
+  else if(advisoryMode){
+   const result=await bounded(generation,'nonblocking scoped preparation did not settle'),source=result.documents[0].sourcePath;
+   const layout=await readPdfLayout(source,f.root),receipt=JSON.parse(await readFile(source+'.pdf-structure.json','utf8'));
+   assert.ok(existsSync(f.html));
+   assert.equal(layout.preparation.metrics.semanticAuditAccepted,false);
+   assert.equal(layout.preparation.auditScopeCount,0);
+   assert.equal(receipt.audit,null);
+   assert.deepEqual(receipt.advisory,layout.preparation.auditAdvisory);
    if(mode==='negative-unchanged'){assert.equal(f.packets.length,1,'invalid no-op correction cannot start another audit or be positive-cached');assert.equal(f.proposalRound,1);}
-   if(mode==='unsupported'){assert.equal(f.packets.length,1);assert.equal(f.proposalRound,1);assert.equal(f.requests.length,2,'settled unsupported submission stops without another proposal or audit');}
-   if(mode==='worker-invalid-correction-repeat'){assert.ok(f.workerRejected);assert.equal(f.packets.length,1);assert.equal(f.proposalRound,1);}
+   if(mode==='unsupported'){assert.equal(f.packets.length,1);assert.equal(f.proposalRound,1);assert.equal(f.requests.length,2,'unsupported review does not repeat the proposal or audit');assert.equal(receipt.advisory.issues.length,1);}
+   if(mode==='worker-invalid-correction-repeat'){assert.ok(f.workerRejected);assert.equal(f.packets.length,1);assert.equal(f.proposalRound,1);assert.match(receipt.advisory.reason,/repeated without progress: PDF structure plan: preserved paragraph claims writable prose IDs/);}
   }else{
    const result=await bounded(generation,'scoped preparation did not finish'),source=result.documents[0].sourcePath,layout=await nativeEvidence(f,source),receipt=JSON.parse(await readFile(source+'.pdf-structure.json','utf8'));
-   assert.ok(existsSync(f.html));assert.equal(layout.preparation.promptVersion,9);assert.equal(f.proposalRound,1);assert.ok(layout.preparation.auditScopeCount>=3);
+   assert.ok(existsSync(f.html));assert.equal(layout.preparation.promptVersion,PDF_STRUCTURE_PROMPT_VERSION);assert.equal(f.proposalRound,1);assert.ok(layout.preparation.auditScopeCount>=3);
    assert.equal(layout.preparation.auditScopeCount,receipt.audit.scopeEvidence.length);assert.equal(layout.preparation.auditScopesHash,pdfStructureDigest(receipt.audit.scopeEvidence));assert.equal(layout.preparation.auditHash,pdfStructureDigest(receipt.audit));
    const cores=receipt.audit.scopeEvidence.flatMap(evidence=>evidence.corePhysicalLines);assert.deepEqual(cores.slice().sort((a,b)=>a-b),layout.physicalBlocks.map(row=>row.line));assert.equal(new Set(cores).size,cores.length);
    const global=receipt.audit.scopeEvidence.find(evidence=>evidence.scopeId==='global-order');assert.ok(global);assert.equal(global.corePhysicalLines.length,0);assert.equal(global.audit.issues.length,0);

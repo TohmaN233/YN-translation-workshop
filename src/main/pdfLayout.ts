@@ -2,8 +2,8 @@ import type { PdfBox, PdfTextBlock, PdfInlineProtection, PdfProseSegment } from 
 import type { PdfTextPaintSpan } from "./pdfProtection.ts";
 import {pdfSourceVisibleText} from './pdfSourceVisibleText.ts';
 
-interface PdfTextItem { str: string; transform: number[]; width: number; height: number; dir: string; hasEOL: boolean; paragraphScope?: string; color?: [number, number, number]; protection?: "code" | "math"; paintOperations?: number[]; paintSpans?: PdfTextPaintSpan[] }
-type ExtractedPdfBlock = PdfTextBlock & { paintSpans?: PdfTextPaintSpan[] };
+interface PdfTextItem { str: string; transform: number[]; width: number; height: number; dir: string; hasEOL: boolean; paragraphScope?: string; color?: [number, number, number]; protection?: "code" | "math"; symbolTypeface?: true; paintOperations?: number[]; paintSpans?: PdfTextPaintSpan[] }
+type ExtractedPdfBlock = PdfTextBlock & { paintSpans?: PdfTextPaintSpan[]; rotated?: true };
 export interface PdfSegmentationDecision {
   visualRow:number; paragraph:number; merged:boolean; fontSize:number; column:number;
   scope?:string; displayTail:boolean; reasons:string[];
@@ -44,12 +44,14 @@ export function pdfParagraphStructure<T extends {items:any[]}>(content:T, tree:a
 
 /** Logical paragraphs retain ordered visual flow areas and immutable inline nodes. */
 export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, viewport: { transform: number[] }, page: number,
-  onDecision?:(decision:PdfSegmentationDecision)=>void, options?:{visualRowsOnly?:boolean}): ExtractedPdfBlock[] {
+  onDecision?:(decision:PdfSegmentationDecision)=>void, options?:{visualRowsOnly?:boolean;allowRotatedFigureLabels?:boolean}): ExtractedPdfBlock[] {
   const [a, b, c, d, e, f] = viewport.transform;
+  const horizontal = (item: PdfTextItem) => Math.abs(a*item.transform[2]+c*item.transform[3]) <= .01
+    && Math.abs(b*item.transform[0]+d*item.transform[1]) <= .01;
   // Repeated empty gutters in neighbouring rows are source column evidence.
   // Keep header/symbol runs separate even when their gap is smaller than the
   // ordinary prose joining threshold, so the model can own actual table cells.
-  const ink=items.filter((item):item is PdfTextItem=>'str' in item&&Boolean(item.str.trim())).map(item=>({
+  const ink=items.filter((item):item is PdfTextItem=>'str' in item&&Boolean(item.str.trim())&&horizontal(item)).map(item=>({
     x:a*item.transform[4]+c*item.transform[5]+e,width:Math.max(item.width,1),
     baseline:b*item.transform[4]+d*item.transform[5]+f,size:Math.max(1,Math.hypot(item.transform[2],item.transform[3])),protection:item.protection
   }));
@@ -70,12 +72,14 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
       ||right-left>=size*.8&&new Set(ink.filter(run=>(!proseFlow||!run.protection)&&sameTextScale(run.size,size)&&Math.abs(run.x-right)<size*.2
         &&(!localProse||Math.abs(run.baseline-baseline)<=size*6)
         &&Math.abs(run.baseline-baseline)>size*.5).map(run=>Math.round(run.baseline*10))).size>=3);
-  type Run = ExtractedPdfBlock & { endsLine: boolean; baseline: number; scope?:string };
+  type Run = ExtractedPdfBlock & { endsLine: boolean; baseline: number; scope?:string; symbolTypeface?: true };
   const visual: Run[][]=[];let inlineThrough=-1;
   for (const [itemIndex,item] of items.entries()) {
     if (!("str" in item) || !item.str.trim()) continue;
-    if (item.dir === "ttb" || Math.abs(a*item.transform[2]+c*item.transform[3]) > 0.01
-      || Math.abs(b*item.transform[0]+d*item.transform[1]) > 0.01) {
+    const rotated = !horizontal(item);
+    const [u, v, nx, ny] = item.transform;
+    const quarterTurn = Math.abs(a*u+c*v) <= .01 && Math.abs(b*nx+d*ny) <= .01 && Math.abs(b*u+d*v) > .01;
+    if (item.dir === "ttb" || rotated && !(options?.allowRotatedFigureLabels && quarterTurn && !item.protection)) {
       throw new Error(`PDF page ${page} contains vertical/rotated text. Convert it to a horizontal text PDF before importing.`);
     }
     const tx = item.transform[4], ty = item.transform[5];
@@ -83,10 +87,18 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
     const block: Run = { x: a * tx + c * ty + e, y: b * tx + d * ty + f - size,
       width: Math.max(item.width, 1), height: size * 1.25, fontSize: size,
       line: 0, page, text: item.str.replace(/[\r\n]+/g, " "), endsLine: item.hasEOL, color: item.color,
-      protection: item.protection, paintOperations: item.paintOperations, paintSpans: item.paintSpans,
+      protection: item.protection, symbolTypeface: item.symbolTypeface, paintOperations: item.paintOperations, paintSpans: item.paintSpans,
       scope:item.paragraphScope,
       baseline: b*tx+d*ty+f };
+    if (rotated) {
+      const normal = a*nx+c*ny, rise = Math.sign(b*u+d*v)*block.width;
+      Object.assign(block, { x: block.x + Math.min(normal,-normal*.25), y: block.baseline + Math.min(0,rise),
+        width: Math.abs(normal)*1.25, height: Math.abs(rise), rotated:true });
+      visual.push([block]);
+      continue;
+    }
     const row=visual.at(-1),prior=row?.at(-1);
+    if (prior?.rotated) { visual.push([block]); continue; }
     const scale=Math.max(size,prior?.fontSize??size);
     let mathStart=-1;
     for(let index=(row?.length??0)-1;index>=0;index--)if(!row![index].protection){mathStart=index;break;}
@@ -109,6 +121,7 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
       for(let nextIndex=itemIndex+1;nextIndex<items.length;nextIndex++) {
         const next=items[nextIndex];
         if(!('str' in next)||!next.str.trim())continue;
+        if(!horizontal(next))break;
         const nextSize=Math.max(1,Math.hypot(next.transform[2],next.transform[3]));
         const run={x:a*next.transform[4]+c*next.transform[5]+e,y:b*next.transform[4]+d*next.transform[5]+f-nextSize,
           width:Math.max(next.width,1),height:nextSize*1.25,baseline:b*next.transform[4]+d*next.transform[5]+f,scope:next.paragraphScope,fontSize:nextSize,protection:next.protection} as Run;
@@ -158,15 +171,28 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
     }
     const pure=!prose.length;
     const text=pure?runs.map(run=>run.text).join(' '):segments.map((segment,index)=>segment.text+(fragments[index]?.token??'')).join('');
+    // A plotted variable can use the same font family as a caption. Require
+    // isolated glyphs and math typography. Multiple letters need a visible
+    // script or operator, since italic words can also be drawn one glyph at a time.
+    const letters=runs.filter(run=>/\p{L}/u.test(run.text));
+    const scale=Math.max(...runs.map(run=>run.fontSize));
+    const baseline=runs.find(run=>run.fontSize===scale)!.baseline;
+    const hasScript=runs.some(run=>run.fontSize<scale*.85
+      &&Math.abs(run.baseline-baseline)>scale*.08&&Math.abs(run.baseline-baseline)<scale*.75);
+    const figureSymbol=!primary.rotated&&!fragments.length&&letters.length>0
+      &&letters.every(run=>/^\p{L}\p{M}*$/u.test(run.text.trim())
+        &&(run.symbolTypeface||/^\p{Script=Greek}$/u.test(run.text.trim())))
+      &&/^[\p{L}\p{M}\p{N}\p{Sm}()[\].,−\s]+$/u.test(text)
+      &&(letters.length===1||hasScript||/[\p{Sm}=−]/u.test(text));
     if(!pure&&/\{\{(?:formula|code):p\d+:\d+\}\}/u.test(segments.map(segment=>segment.text).join('')))throw new Error('PDF prose contains a reserved inline protection marker.');
     return {...bounds,line:0,page,text,fontSize:Math.max(...(prose.length?prose:runs).map(run=>run.fontSize)),color:primary.color,
       protection:pure?runs[0].protection:undefined,paintOperations:[...new Set(runs.flatMap(run=>run.paintOperations??[]))],paintSpans:runs.flatMap(run=>run.paintSpans??[]),
-      ...(pure?{}:{inlineProtections:fragments,proseSegments:segments}),baseline:primary.baseline,lastX:bounds.x,lastWidth:bounds.width,rowCount:1,column:-1,parallel:false,scope:primary.scope};
+      ...(figureSymbol&&{figureSymbol:true as const}),...(primary.rotated?{rotated:true as const}:{}),...(pure?{}:{inlineProtections:fragments,proseSegments:segments}),baseline:primary.baseline,lastX:bounds.x,lastWidth:bounds.width,rowCount:1,column:-1,parallel:Boolean(primary.rotated),scope:primary.scope};
   });
   // Infer column margins once from substantial visual lines. Indented first
   // lines and hanging list continuations share that margin, separate columns do not.
   const columns: Array<{left:number;right:number;size:number}> = [];
-  for (const row of rows.filter(row=>!row.protection).sort((a,b)=>a.x-b.x)) {
+  for (const row of rows.filter(row=>!row.protection&&!row.rotated).sort((a,b)=>a.x-b.x)) {
     const column=columns.find(column=>sameTextScale(column.size,row.fontSize)&&row.x-column.left<row.fontSize*4);
     if(column)column.right=Math.max(column.right,row.x+row.width);
     else columns.push({left:row.x,right:row.x+row.width,size:row.fontSize});
@@ -222,7 +248,7 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
     // established list/heading ownership; geometry still distinguishes indents.
     const prefixBoundary=prior&&(startsItem(row.text)||startsHeading(row.text))
       && (endsSentence(priorVisible)||startsItem(prior.text));
-    const wrapped = !options?.visualRowsOnly && prior && !prior.protection && !row.protection && prior.scope===row.scope
+    const wrapped = !options?.visualRowsOnly && prior && !prior.protection && !row.protection && !row.rotated && !prior.rotated && prior.scope===row.scope
       && (Boolean(row.scope) || sameTextScale(prior.fontSize,row.fontSize)
         && sameColumn && leading>row.fontSize*.75&&leading<row.fontSize*1.8
         && !row.parallel&&(!prior.parallel||prior.displayTail) && !firstIndent && !completedShort
@@ -245,6 +271,7 @@ export function pdfTextBlocks(items: Array<PdfTextItem | { type: string }>, view
       prior.parallel=row.parallel;prior.displayTail=row.displayTail;
       prior.paintOperations = [...new Set([...(prior.paintOperations ?? []), ...(row.paintOperations ?? [])])];
       prior.paintSpans = [...(prior.paintSpans ?? []), ...(row.paintSpans ?? [])];
+      delete prior.figureSymbol;
     } else {
       paragraphs.push(row);
       if(row.scope) {if(row.protection)scopedParagraphs.delete(row.scope);else scopedParagraphs.set(row.scope,row);}

@@ -16,6 +16,7 @@ import {printPdfHtml} from './pdfPrint.ts';
 import {improvePdfStructure,currentPdfPreparationContext,PDF_STRUCTURE_PROMPT_VERSION,type PdfStructurePreparationOptions} from './pdfStructurePreparation.ts';
 import {encodeProjectPaths} from './projectPaths.ts';
 import {writeTextFileAtomically} from './atomicFile.ts';
+import {PDF_REFLOW_FONTS} from './pdfReflow.ts';
 
 const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 const pdfErrorDetails=(error:unknown):string=>error instanceof AggregateError
@@ -23,9 +24,9 @@ const pdfErrorDetails=(error:unknown):string=>error instanceof AggregateError
   : error instanceof Error?error.message:String(error);
 let resourceDirectory = fileURLToPath(new URL("../../", import.meta.url));
 export function configurePdfResourceDirectory(directory: string): void { resourceDirectory = directory; }
-function fontPath(): string {
+function fontPath(file: typeof PDF_REFLOW_FONTS[number]['file'] = PDF_REFLOW_FONTS[0].file): string {
   // Works in source, bundled main and app.asar; PDF libraries stay external.
-  return path.join(resourceDirectory, "assets", "fonts", "NotoSansSC-Regular.ttf");
+  return path.join(resourceDirectory, "assets", "fonts", file);
 }
 
 async function runPdfWorker(operation: PdfWorkerOperation, signal?: AbortSignal, onProgress?: (page: number, total: number) => void): Promise<any> {
@@ -184,6 +185,7 @@ async function preparePdfDocumentOwned(originalPath: string, workspaceDir: strin
     if (path.resolve(existing.originalPath) !== path.resolve(originalPath) || originalHash !== existing.originalHash) throw new NonRetryableAssignmentError("PDF projection has an incompatible original binding. Start a new task.");
     const sourceBytes = await withRequiredWorkflowFile(sourcePath, () => readFile(sourcePath), options.signal);
     await runBindingWorker({ kind: "verify-assets", sourcePath, projectRoot }, options.signal);
+    if(existing.preparation?.auditAdvisory)options.onStage?.('accepted-with-issues',{auditAdvisory:existing.preparation.auditAdvisory});
     return { sourcePath, text: sourceBytes.toString("utf8"), originalHash: existing.originalHash, sourceHash: existing.sourceHash };
   }
   let hasMechanical=false;
@@ -225,8 +227,10 @@ async function preparePdfDocumentOwned(originalPath: string, workspaceDir: strin
     options.signal?.throwIfAborted();
     await writeTextFileAtomically(sourcePath+'.pdf-layout.json',JSON.stringify(encodeProjectPaths(prepared.layout,projectRoot)),options.signal);
     committed=true;
-    await stageRecord('accepted',{metrics:prepared.metrics,sourceHash:prepared.layout.sourceHash,planHash:prepared.layout.preparation!.planHash});
-    options.onStage?.('accepted',{metrics:prepared.metrics});
+    const auditAdvisory=prepared.layout.preparation!.auditAdvisory;
+    const stage=auditAdvisory?'accepted-with-issues':'accepted';
+    await stageRecord(stage,{metrics:prepared.metrics,sourceHash:prepared.layout.sourceHash,planHash:prepared.layout.preparation!.planHash, ...(auditAdvisory&&{auditAdvisory})});
+    options.onStage?.(stage,{metrics:prepared.metrics,...(auditAdvisory&&{auditAdvisory})});
   } catch(error) {
     let failure=error;
     try {await stageRecord(committed?'committed-operation-failed':options.signal?.aborted?'cancelled':'rejected',{error:pdfErrorDetails(error)});}
@@ -252,7 +256,7 @@ export async function createTranslatedPdf(args: { templatePath: string; sourcePa
   try {
   await ownership.wait(args.signal);args.signal?.throwIfAborted();
   const prepared=await runPdfWorker({ kind: "export", layoutPath: args.sourcePath + ".pdf-layout.json", projectRoot: args.projectRoot,
-    lines: translatedLines, outputPath, fontPath: fontPath() }, args.signal);
+    lines: translatedLines, outputPath, fontPath: fontPath(), fallbackFontPath: fontPath(PDF_REFLOW_FONTS[1].file) }, args.signal);
   const journal=path.join(args.projectRoot,'.translation-workshop','pdf','events.jsonl'),started=performance.now();
   const record=(event:string,details={})=>appendFile(journal,JSON.stringify({event,kind:'print',at:new Date().toISOString(),elapsedMs:performance.now()-started,htmlPath:prepared.htmlPath,...details})+'\n');
   await record('started');

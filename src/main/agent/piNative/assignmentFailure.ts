@@ -7,6 +7,9 @@ export class NonRetryableAssignmentError extends Error {
   }
 }
 
+/** The native model response can be retained as a PDF review advisory. */
+export class PdfStructureModelResponseError extends NonRetryableAssignmentError {}
+
 /** Model retries cannot repair a stale review binding. Host may reconcile it
  * once all old owners settle, then continue the retained workflow. */
 export class TranslationReviewBindingChangedError extends NonRetryableAssignmentError {

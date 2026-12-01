@@ -48,6 +48,7 @@ copies or substantial portions of the Software.
 - @pdf-lib/fontkit 1.1.1: https://github.com/Hopding/fontkit — MIT. License declared in the distributed package README.
 - @napi-rs/canvas 1.0.11: https://github.com/Brooooooklyn/canvas — MIT, copyright 2020 lynweklm@gmail.com. License distributed in `node_modules/@napi-rs/canvas/LICENSE`.
 - Noto Sans SC: https://github.com/google/fonts/tree/main/ofl/notosanssc — SIL Open Font License 1.1, copyright 2014–2021 Adobe. Static weight-400 font, provenance and full license distributed in `assets/fonts/`.
+- Noto Sans v2.015: https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015 — SIL Open Font License 1.1, copyright 2022 The Noto Project Authors. Font and license distributed in `assets/fonts/`.
 
 PDF layout mapping was informed by BabelDOC's intermediate-layout design
 (https://github.com/funstory-ai/BabelDOC). BabelDOC code and its translation engine

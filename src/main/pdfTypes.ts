@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
-import type {PdfGraphicTableOwner} from './pdfGraphicRegions.ts';
+import {isPdfVectorLabel,type PdfGraphicTableOwner} from './pdfGraphicRegions.ts';
 import type {PdfStructureTable} from './pdfStructurePlan.ts';
 import {pdfNativePlacement} from './pdfNativePlacement.ts';
 export const PDF_LAYOUT_VERSION = 5;
-export const PDF_EXTRACTOR_REVISION = 15;
+export const PDF_EXTRACTOR_REVISION = 19;
 export interface PdfBox { x: number; y: number; width: number; height: number }
+export interface PdfStructureAuditAdvisory {
+  reason: string;
+  issues: Array<{ physicalLines: number[]; message: string }>;
+}
 export interface PdfProseSegment { text: string; boxes: Array<PdfBox&{page?:number}> }
 export interface PdfInlineProtection extends PdfBox {
   token: string; text: string; kind: 'code' | 'math'; paintOperations: number[];
@@ -35,6 +39,8 @@ export interface PdfTextBlock extends PdfBox {
   fragments?:number[];
   nativePathOperations?:number[];
   structureKind?:'paragraph'|'heading'|'caption'|'table-cell'|'preserved';
+  /** Standalone figure notation established by source glyph typography. */
+  figureSymbol?:true;
   sourceScope?:string;
   baseline?:number;columnX?:number;
 }
@@ -66,13 +72,14 @@ export interface PdfLayout {
     auditSessionId:string; auditProviderId:string; auditModelId:string; auditHash:string;
     sourceInspectionCoverage:number;auditInspectionCoverage:number;
     auditScopeCount:number;auditScopesHash:string;
+    auditAdvisory?:PdfStructureAuditAdvisory;
     metrics:{coverage:number;duplicates:number;foreign:number;protectedUnchanged:boolean;semanticAuditAccepted:boolean;nativeCoverage:number;graphicCoverage:number;figureCoverage:number};
   };
 }
 
 export function pdfProtectionHash(layout: PdfLayout): string {
   const pin=(block:PdfTextBlock)=>({line:block.line,page:block.page,text:block.text,x:block.x,y:block.y,width:block.width,height:block.height,fontSize:block.fontSize,color:block.color,protection:block.protection,paintOperations:block.paintOperations,
-    segmentation:block.segmentation,structureKind:block.structureKind,sourceScope:block.sourceScope,baseline:block.baseline,columnX:block.columnX,fragments:block.fragments,inlineProtections:block.inlineProtections,proseSegments:block.proseSegments,sourceInkBox:block.sourceInkBox,sourceInkHash:block.sourceInkHash,nativePathOperations:block.nativePathOperations});
+    segmentation:block.segmentation,structureKind:block.structureKind,figureSymbol:block.figureSymbol,sourceScope:block.sourceScope,baseline:block.baseline,columnX:block.columnX,fragments:block.fragments,inlineProtections:block.inlineProtections,proseSegments:block.proseSegments,sourceInkBox:block.sourceInkBox,sourceInkHash:block.sourceInkHash,nativePathOperations:block.nativePathOperations});
   return createHash("sha256").update(JSON.stringify({ version: layout.version, extractorRevision: layout.extractorRevision, originalHash: layout.originalHash, sourceHash: layout.sourceHash,
     blocks:layout.blocks.map(pin),physicalBlocks:layout.physicalBlocks?.map(pin),references:layout.references,figureGroups:layout.figureGroups,mechanicalParagraphs:layout.mechanicalParagraphs,structureTables:layout.structureTables,preparation:layout.preparation,
     pages:layout.pages.map(page=>({page:page.page,width:page.width,height:page.height,previewHash:page.previewHash,backgroundHash:page.backgroundHash,graphicOperations:page.graphicOperations,tableRules:page.tableRules})) })).digest("hex");
@@ -108,6 +115,7 @@ export function validatePdfLayout(value: unknown): asserts value is PdfLayout {
     if (block.sourceInkBox) checkBox({...block.sourceInkBox,page:block.page});
     if (!block.protection && /^\d+$/u.test(block.text) && (!block.sourceInkBox || typeof block.sourceInkPath !== "string" || !digest(block.sourceInkHash))) throw new Error("Numeric PDF text lacks native ink geometry.");
     if (block.protection !== undefined && block.protection !== "code" && block.protection !== "math") throw new Error("Invalid PDF protection kind.");
+    if(block.figureSymbol!==undefined&&(block.figureSymbol!==true||block.protection!=='math'))throw new Error('PDF figure notation lacks native protection.');
     if (block.protection !== undefined && (!Array.isArray(block.paintOperations) || !block.paintOperations.length
       || block.paintOperations.some(op => !Number.isInteger(op) || op < 0))) throw new Error("Protected PDF text lacks original paint ownership.");
     if (block.protection === undefined && block.paintOperations !== undefined) throw new Error("Unprotected PDF block claims retained text paints.");
@@ -210,12 +218,23 @@ export function validatePdfLayout(value: unknown): asserts value is PdfLayout {
   if(layout.physicalBlocks) {
     if(!Array.isArray(layout.figureGroups))throw new Error('PDF layout lacks its source figure grouping audit.');
     const grouped=new Set<string>(),labels=new Set<number>(),groupIds=new Set<string>();
+    const contains=(outer:PdfBox,inner:PdfBox,padding=0)=>inner.x>=outer.x-padding-.001&&inner.y>=outer.y-padding-.001
+      &&inner.x+inner.width<=outer.x+outer.width+padding+.001&&inner.y+inner.height<=outer.y+outer.height+padding+.001;
     for(const group of layout.figureGroups) {
       checkBox(group);
-      if(!group.id||groupIds.has(group.id)||group.referenceIds.length<2||group.captionLine!==undefined&&!pdfBlockPages(layout,layout.blocks[group.captionLine-1]).includes(group.page))throw new Error('PDF source figure group identity is invalid.');
+      const members = group.referenceIds.map(id=>layout.references.find(ref=>ref.id===id));
+      const vector = members.length === 1 && members[0]?.kind === 'vector' ? members[0] : undefined;
+      if(!group.id||groupIds.has(group.id)||(!vector&&members.length<2)||group.captionLine!==undefined&&!pdfBlockPages(layout,layout.blocks[group.captionLine-1]).includes(group.page))throw new Error('PDF source figure group identity is invalid.');
+      const caption=group.captionLine===undefined?undefined:layout.blocks[group.captionLine-1];
+      const physicalCaption=vector&&caption?.fragments?.map(line=>layout.physicalBlocks![line-1])
+        .find(block=>block?.page===group.page&&block.text===vector.caption);
+      if(vector && (!physicalCaption || vector.captionLine!==group.captionLine || !group.physicalLines.length || !contains(group,vector)))throw new Error('PDF vector label group lacks its complete figure and source caption.');
       groupIds.add(group.id);
-      for(const id of group.referenceIds){const ref=layout.references.find(ref=>ref.id===id);if(!ref||!/^p\d+-image\d+$/u.test(id)||ref.page!==group.page||grouped.has(id))throw new Error('PDF figure image has ambiguous group ownership.');grouped.add(id);}
-      for(const line of group.physicalLines){const block=layout.physicalBlocks[line-1];if(!block||block.page!==group.page||block.protection!=='math'||!/^\([a-z]\)$/u.test(block.text.trim())||labels.has(line))throw new Error('PDF figure group claimed translatable source prose.');labels.add(line);}
+      for(const ref of members){if(!ref||(!vector&&!/^p\d+-image\d+$/u.test(ref.id))||ref.page!==group.page||grouped.has(ref.id))throw new Error('PDF figure image has ambiguous group ownership.');grouped.add(ref.id);}
+      for(const line of group.physicalLines){const block=layout.physicalBlocks[line-1];
+        if(!block||block.page!==group.page||block.protection!=='math'||!(vector?isPdfVectorLabel(block):/^\([a-z]\)$/u.test(block.text.trim()))||labels.has(line))throw new Error('PDF figure group claimed translatable source prose.');
+        if(vector && (!contains(group,block)||!contains(vector,block,block.fontSize)||block.y+block.height>physicalCaption!.y+.001))throw new Error('PDF vector figure label escaped its source graphic.');
+        labels.add(line);}
     }
   }
 }
@@ -225,5 +244,5 @@ export function pdfBlockPages(layout:PdfLayout,block:PdfTextBlock|undefined):num
 }
 export type PdfWorkerOperation =
   | { kind: "extract"; originalPath: string; projectRoot: string; sourcePath: string; fontPath: string; visualRowsOnly?:boolean }
-  | { kind: "export"; layoutPath: string; projectRoot: string; lines: string[]; outputPath: string; fontPath: string }
+  | { kind: "export"; layoutPath: string; projectRoot: string; lines: string[]; outputPath: string; fontPath: string; fallbackFontPath: string }
   | { kind: "reference"; projectRoot: string; bytes: Uint8Array; box: PdfBox; pageWidth: number; pageHeight: number };

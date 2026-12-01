@@ -3,7 +3,7 @@ import { readFile, writeFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BrowserWindow } from 'electron';
-import { PDF_REFLOW_HTML_VERSION } from './pdfReflow.ts';
+import { PDF_REFLOW_FONTS, PDF_REFLOW_HTML_VERSION } from './pdfReflow.ts';
 
 export type PdfPrintBackend = (sourcePath: string, signal?: AbortSignal) => Promise<Uint8Array>;
 let configuredBackend: PdfPrintBackend | undefined;
@@ -20,19 +20,24 @@ async function nativePrint(sourcePath: string, signal?: AbortSignal): Promise<Ui
   if ($('script,iframe,object,embed,base').length || $('*').toArray().some(element => 'attribs' in element && Object.keys(element.attribs).some(name => /^on/i.test(name)))) throw new Error(`PDF reflow HTML contains executable source markup: ${sourcePath}`);
   if (!$('meta[http-equiv="Content-Security-Policy"]').toArray().some(element => /script-src\s+'none'/.test($(element).attr('content') ?? ''))) throw new Error(`PDF reflow HTML must block source scripts: ${sourcePath}`);
   if ($('meta[name="yn-pdf-reflow"]').attr('content') !== String(PDF_REFLOW_HTML_VERSION)) throw new Error(`Unsupported PDF reflow HTML: ${sourcePath}`);
-  const fontUri = $('meta[name="yn-pdf-font"]').attr('content');
-  if (!fontUri) throw new Error(`PDF reflow HTML has no local font resource: ${sourcePath}`);
-  const fontUrl = new URL(fontUri);
-  if (fontUrl.protocol !== 'file:' || fontUrl.hostname || fontUrl.search || fontUrl.hash) throw new Error(`PDF print font is not a local file: ${fontUri}`);
-  const fontPath = fileURLToPath(fontUrl);
-  if (!(await stat(fontPath)).isFile()) throw new Error(`PDF print font is not a file: ${fontPath}`);
+  const fontMetadata = $('meta[name="yn-pdf-font"]').toArray();
+  if (!fontMetadata.length || fontMetadata.length > PDF_REFLOW_FONTS.length) throw new Error(`PDF reflow HTML has invalid local font metadata: ${sourcePath}`);
+  const fonts = await Promise.all(fontMetadata.map(async (element, index) => {
+    const uri = $(element).attr('content') ?? '';
+    const url = new URL(uri);
+    if (url.protocol !== 'file:' || url.hostname || url.search || url.hash) throw new Error(`PDF print font is not a local file: ${uri}`);
+    const fontPath = fileURLToPath(url);
+    if (!(await stat(fontPath)).isFile()) throw new Error(`PDF print font is not a file: ${fontPath}`);
+    const { family, sample } = PDF_REFLOW_FONTS[index];
+    return { url, family, sample };
+  }));
   signal?.throwIfAborted();
   const electron = await import('electron');
   if (!electron.app || !electron.BrowserWindow || !electron.session) throw new Error('PDF printing requires the Electron main process; Chromium is unavailable.');
   await electron.app.whenReady();
   signal?.throwIfAborted();
   const sourceUrl = pathToFileURL(sourcePath).href;
-  const allowed = new Set([sourceUrl, fontUrl.href]);
+  const allowed = new Set([sourceUrl, ...fonts.map(font => font.url.href)]);
   const session = electron.session.fromPartition(`pdf-reflow-${randomUUID()}`);
   session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   session.setPermissionCheckHandler(() => false);
@@ -61,11 +66,12 @@ async function nativePrint(sourcePath: string, signal?: AbortSignal): Promise<Ui
     signal?.throwIfAborted();
     phase = 'waiting for fonts and image decode';
     const resources = await window.webContents.executeJavaScript(`(async () => {
-      // Image-only protected documents still verify the bundled font; no text
-      // node may have triggered lazy @font-face loading before this point.
-      await document.fonts.load('11px PdfReflow', '中');
+      // Verify every bundled face, including ones unused by the document.
+      await Promise.all(${JSON.stringify(fonts.map(({ family, sample }) => ({ family, sample })))}.map(async ({ family, sample }) => {
+        const loaded = await document.fonts.load('11px ' + family, sample);
+        if (!loaded.some(font => font.family === family && font.status === 'loaded')) throw new Error('PDF reflow font failed to load: ' + family);
+      }));
       await document.fonts.ready;
-      if (!document.fonts.check('11px PdfReflow') || !Array.from(document.fonts).some(font => font.family === 'PdfReflow' && font.status === 'loaded')) throw new Error('PDF reflow font failed to load');
       const images = Array.from(document.images);
       for (const [index, image] of images.entries()) {
         // HTMLImageElement.decode() retains GPU decode-cache locks until a

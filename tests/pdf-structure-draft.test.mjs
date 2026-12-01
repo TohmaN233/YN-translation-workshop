@@ -99,6 +99,20 @@ const allIds=draft=>draft.plan.paragraphs.flatMap(paragraph=>paragraph.physicalL
  assert.equal(JSON.stringify(base),original);assert.deepEqual(base.physicalBlocks[3].paintOperations,[140]);
 }
 {
+ const base=fixture([row('A heading',50),row('Body on the first page.',68),row('Second-page paragraph.',72,{page:2}),
+  row('Second-page heading.',110,{page:2}),row('The next visual line',128,{page:2}),row('of the second paragraph.',144,{page:2}),
+  row('A later heading.',80,{page:3}),row('Body on the third page.',100,{page:3})],[],[[1],[2],[3],[4,5],[6],[7],[8]]);
+ const draft=createPdfStructureDraft(base);
+ const revised=revisePdfStructureDraft(base,draft,{expectedRevision:0,
+  paragraphs:[p([7],'heading'),p([4],'heading'),p([5,6]),p([1],'heading'),p([3],'caption')]});
+ assert.deepEqual(revised.plan.paragraphs.map(({physicalLines,kind})=>[physicalLines,kind]),
+  [[[1],'heading'],[[2],'paragraph'],[[3],'caption'],[[4],'heading'],[[5,6],'paragraph'],[[7],'heading'],[[8],'paragraph']],
+  'independent changes on different pages keep their positions while a joint split/merge conserves local order');
+ const moved=revisePdfStructureDraft(base,revised,{expectedRevision:1,paragraphs:[p([7],'heading')],
+  moves:[{physicalLine:7,afterPhysicalLine:8}]});
+ assert.deepEqual(moved.plan.paragraphs.slice(-2).map(p=>p.physicalLines),[[8],[7]],'an explicit move still sets reading order');
+}
+{
  const base=fixture([row('continued source',720),row('on next page.',70,{page:2})],[[1],[2]]);
  const draft=createPdfStructureDraft(base),cross=revisePdfStructureDraft(base,draft,{expectedRevision:0,paragraphs:[p([1,2])]});assert.deepEqual(cross.plan.paragraphs[0].physicalLines,[1,2]);
  const split=revisePdfStructureDraft(base,cross,{expectedRevision:1,paragraphs:[p([1]),p([2])]});

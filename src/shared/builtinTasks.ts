@@ -28,7 +28,7 @@ export interface StartBuiltinTaskRequest {
 
 export interface HtmlPreparationProgress {
   requestId:string;sourcePath:string;page:number;totalPages:number;
-  phase?:'extracting'|'structuring'|'auditing'|'validating'|'accepted';
+  phase?:'extracting'|'structuring'|'auditing'|'validating'|'accepted'|'accepted-with-issues';
 }
 
 export function htmlPreparationProgressMessage(progress:HtmlPreparationProgress,locale:'zh-CN'|'en-US'):string {
@@ -38,6 +38,7 @@ export function htmlPreparationProgressMessage(progress:HtmlPreparationProgress,
     case 'auditing':return zh?'正在独立检查 PDF 原文结构与保留内容…':'Independently checking PDF structure and preserved content…';
     case 'validating':return zh?'正在核验源文覆盖、原生字形和结构验收…':'Validating source coverage, native glyphs, and structure acceptance…';
     case 'accepted':return zh?'PDF 原文结构已通过检查，正在生成 HTML…':'PDF source structure accepted. Generating HTML…';
+    case 'accepted-with-issues':return zh?'PDF 可打开，结构审阅有未解决的问题。正在生成 HTML…':'PDF is ready to open with unresolved structure review findings. Generating HTML…';
     default:return progress.totalPages>0
       ?zh?`正在读取 ${file}：第 ${progress.page}/${progress.totalPages} 页…`:`Reading ${file}: page ${progress.page}/${progress.totalPages}…`
       :zh?'正在读取 PDF 原文…':'Reading PDF source…';

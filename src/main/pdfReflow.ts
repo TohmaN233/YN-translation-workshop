@@ -38,12 +38,22 @@ export interface PdfReflowDocument {
 }
 
 export const PDF_REFLOW_HTML_VERSION = 1;
+export const PDF_REFLOW_FONTS = [
+  { file: 'NotoSansSC-Regular.ttf', family: 'PdfReflow', sample: '中', weight: '100 900' },
+  { file: 'NotoSans-Regular.ttf', family: 'PdfReflowFallback', sample: 'A', weight: '400' },
+] as const;
 const escape = (value: string) => value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 
 /** Editable, source-bound HTML. Source prose never supplies markup or scripts. */
-export function renderPdfReflowHtml(document: PdfReflowDocument, fontUri: string): string {
-  const font = new URL(fontUri);
-  if (font.protocol !== 'file:' || font.search || font.hash || font.hostname) throw new Error(`PDF reflow requires a local font file URI: ${fontUri}`);
+export function renderPdfReflowHtml(document: PdfReflowDocument, fontUri: string, fallbackFontUri?: string): string {
+  const fonts = (fallbackFontUri === undefined ? [fontUri] : [fontUri, fallbackFontUri]).map((uri, index) => {
+    const font = new URL(uri);
+    if (font.protocol !== 'file:' || font.search || font.hash || font.hostname) throw new Error(`PDF reflow requires a local font file URI: ${uri}`);
+    // URL quoting is independent of HTML escaping. Use the same encoded URL in CSS and the print allowlist.
+    const url = font.href.replace(/['"\\<>]/g, character => '%' + character.charCodeAt(0).toString(16).toUpperCase());
+    return { ...PDF_REFLOW_FONTS[index], url };
+  });
+  const fontStack = fonts.map(font => font.family).join(',');
   const ids = new Set<string>();
   function image(value: PdfReflowImage, inline = false, token?: string): string {
     if (!/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value.dataUrl)) throw new Error('PDF reflow image must be an embedded PNG.');
@@ -129,23 +139,20 @@ export function renderPdfReflowHtml(document: PdfReflowDocument, fontUri: string
   const metadata = Object.entries({ sourceHash: document.sourceHash, originalHash: document.originalHash, layoutVersion: document.layoutVersion, extractorRevision: document.extractorRevision })
     .filter(([, value]) => value !== undefined)
     .map(([name, value]) => `<meta name="yn-pdf-${name}" content="${escape(String(value))}">`).join('\n');
-  // URI CSS quoting is independent of HTML escaping. Encode quote/backslash
-  // characters so an unusual but valid filename cannot escape url(...).
-  const cssFont = font.href.replace(/['"\\<>]/g, character => '%' + character.charCodeAt(0).toString(16).toUpperCase());
   return `<!doctype html>
 <html lang="${escape(document.language ?? 'zh-CN')}"><head><meta charset="utf-8">
 <meta name="yn-pdf-reflow" content="${PDF_REFLOW_HTML_VERSION}">
-<meta name="yn-pdf-font" content="${escape(font.href)}">
+${fonts.map(font => `<meta name="yn-pdf-font" content="${escape(font.url)}">`).join('\n')}
 ${metadata}
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; font-src file:; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>${escape(document.title ?? 'Translated PDF')}</title>
 <style>
-@font-face{font-family:PdfReflow;src:url('${cssFont}') format('truetype');font-style:normal;font-weight:100 900;font-display:block}
+${fonts.map(font => `@font-face{font-family:${font.family};src:url('${font.url}') format('truetype');font-style:normal;font-weight:${font.weight};font-display:block}`).join('\n')}
 @page{size:A4;margin:20mm}
-*{box-sizing:border-box}html{font-family:PdfReflow,sans-serif;color:#111;font-size:11pt;line-height:1.65}
+*{box-sizing:border-box}html{font-family:${fontStack},sans-serif;font-size-adjust:from-font;color:#111;font-size:11pt;line-height:1.65}
 body{margin:0}main{max-width:170mm;margin:auto}p,.references{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;orphans:3;widows:3;margin:0 0 9pt}
 h1,h2,h3,h4,h5,h6{line-height:1.3;overflow-wrap:anywhere;break-after:avoid;margin:18pt 0 9pt}h1{font-size:22pt}h2{font-size:17pt}h3{font-size:14pt}h4,h5,h6{font-size:12pt}
-pre{font-family:PdfReflow,monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;line-height:1.5;font-size:9pt;margin:9pt 0}
+pre{font-family:${fontStack},monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all;line-height:1.5;font-size:9pt;margin:9pt 0}
 figure,.formula{margin:12pt 0;max-width:100%;break-inside:avoid}img{max-width:100%;object-fit:contain}.source-ink{display:block;margin:0 auto}.inline-ink{display:inline-block;vertical-align:middle;max-width:100%}
 .display-ink{display:block;break-inside:avoid;margin:9pt auto;max-width:100%}
 figcaption{font-size:9pt;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6pt}

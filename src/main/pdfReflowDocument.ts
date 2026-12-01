@@ -20,7 +20,7 @@ export async function buildPdfReflowDocument(layout:PdfLayout,lines:string[],ass
   const sourceOwners=new Map(layout.blocks.flatMap(block=>(block.fragments??[block.line]).map(line=>[line,block.line] as const)));
   const groupedImages=new Set(layout.figureGroups?.flatMap(group=>group.referenceIds)??[]);
   const figureLabels=new Set(layout.figureGroups?.flatMap(group=>group.physicalLines.map(line=>sourceOwners.get(line)!))??[]);
-  const images=[...layout.references.filter(ref=>/^p\d+-image\d+$/u.test(ref.id)&&!groupedImages.has(ref.id)||ref.kind==='vector'),...(layout.figureGroups??[])];
+  const images=[...layout.references.filter(ref=>!groupedImages.has(ref.id)&&(/^p\d+-image\d+$/u.test(ref.id)||ref.kind==='vector')),...(layout.figureGroups??[])];
   const figureNode=async(ref:typeof images[number]):Promise<PdfReflowNode>=>({id:`figure:${ref.id}`,sourceLines:'physicalLines' in ref?ref.physicalLines.map(line=>sourceOwners.get(line)!):[],sourcePages:[ref.page],type:'figure',image:await assets.figure(ref.id)});
   const ruledTables=layout.pages.flatMap(page=>(page.tableRules??[]).map(table=>({...table,page:page.page,sourceLines:table.sourceLines.map(line=>sourceOwners.get(line)!),rows:table.rows.map(row=>row.map(line=>sourceOwners.get(line)!))})));
   const plannedTables=layout.structureTables?.map(table=>({...table,sourceLines:table.rows.flatMap(row=>row.map(cell=>sourceOwners.get(cell.physicalLines[0])!)),

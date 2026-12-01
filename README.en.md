@@ -34,7 +34,7 @@ See the [feature guide](docs/features.en.md) for settings, translation reuse, pr
 
 ## Download and installation
 
-Download the installer (Setup) or portable build (Portable) from [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases). These docs describe 2.2.9.
+Download the installer (Setup) or portable build (Portable) from [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases). These docs describe 2.3.0.
 
 Installers support in-app updates; portable builds are replaced using the release page. Releases include `SHA256SUMS.txt`.
 
@@ -68,9 +68,9 @@ YN checks line alignment, placeholders, preserved content, write scope and recov
 
 [Quality checks](docs/quality.en.md) lists the checks, their test sources and reproduction commands.
 
-## 2.2.9 highlights
+## 2.3.0 highlights
 
-- Apply folder proofreading suggestions after removing unrelated translation files, preparing only the documents whose suggestions are being applied. Batch TXT writing skips untranslated files and reports written and skipped counts.
+- Improve PDF format support.
 
 See the [Changelog](CHANGELOG.en.md) for full history.
 

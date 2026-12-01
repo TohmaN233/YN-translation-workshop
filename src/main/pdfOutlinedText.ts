@@ -4,7 +4,7 @@
  */
 export function pdfOutlinedText(ops: {fnArray:number[];argsArray:any[]}, codes: Record<string,number>,
   fontFor: (id:string)=>any, retained: Set<number>, page:number,
-  items: Array<{transform:number[];width:number;paintOperations?:number[]}>) {
+  items: Array<{transform:number[];width:number;paintOperations?:number[]}>, partial?: {has(operator:number):boolean}) {
   type Group={matrix:number[];paths:number[];boxes:number[][];text:number[];unsupported:boolean;parent?:Group;owner?:Group};
   const identity=[1,0,0,1,0,0];
   const apply=(m:number[],n:number[])=>[m[0]*n[0]+m[2]*n[1],m[1]*n[0]+m[3]*n[1],m[0]*n[2]+m[2]*n[3],m[1]*n[2]+m[3]*n[3],m[0]*n[4]+m[2]*n[5]+m[4],m[1]*n[4]+m[3]*n[5]+m[5]];
@@ -21,7 +21,7 @@ export function pdfOutlinedText(ops: {fnArray:number[];argsArray:any[]}, codes: 
       throw new Error(`PDF page ${page}: outlined text has no unambiguous adjacent glyph-path owner (text operations ${group.text.join(",")}, prior paths ${owner?.paths.join(",")??"none"}).`);
     }
     const kinds=new Set(group.text.map(index=>retained.has(index)));
-    if(kinds.size!==1)throw new Error(`PDF page ${page}: outlined glyph paths mix protected content with prose; safe separation is required.`);
+    if(kinds.size!==1 || group.text.some(operator=>partial?.has(operator)))throw new Error(`PDF page ${page}: outlined glyph paths mix protected content with prose; safe separation is required.`);
     const textItems=items.filter(item=>item.paintOperations?.some(index=>group.text.includes(index)));
     if(!textItems.length || group.text.some(index=>!textItems.some(item=>item.paintOperations?.includes(index)))) {
       throw new Error(`PDF page ${page}: outlined text has no complete glyph geometry binding.`);

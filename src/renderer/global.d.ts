@@ -290,7 +290,7 @@ declare global {
       listAssetProposals: (args: { outputDir: string }) => Promise<Array<{ id: string; kind: string; status: string; entry?: Record<string, unknown>; reason?: string; createdAt: string }>>;
       approveAssetProposal: (args: { outputDir: string; proposalId: string; entry?: Record<string, unknown> }) => Promise<{ id: string; status: string }>;
       buildPrompt: (args: WorkshopPromptBuildArgs) => Promise<string>;
-      generateLineReview: (args: unknown) => Promise<{ outputPath: string; fileCount?: number; matchedCount?: number; warningCount?: number }>;
+      generateLineReview: (args: unknown) => Promise<{ outputPath: string; fileCount?: number; matchedCount?: number; warningCount?: number; pdfAuditAdvisory?: true }>;
       cancelHtmlPreparation: (requestId: string) => Promise<{ok:boolean}>;
       onLineReviewGenerationProgress: (callback: (progress: import("../shared/builtinTasks.ts").HtmlPreparationProgress) => void) => () => void;
       generateProposalReview: (args: unknown) => Promise<WorkshopProposalReviewResult>;

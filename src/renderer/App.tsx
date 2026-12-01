@@ -892,11 +892,13 @@ function App({ initialLocale, onClear }: { initialLocale: Locale; onClear: (loca
         advanced: promptAdvanced()
       });
       setLastOutput(result.outputPath);
-      if (result.fileCount) {
-        showGenerationStatus(`${t.batchHtmlGenerated} ${result.matchedCount ?? 0}/${result.fileCount} ${t.batchMatched}, ${result.warningCount ?? 0} ${t.batchWarnings}`);
-      } else {
-        showGenerationStatus(t.htmlGenerated);
-      }
+      const generated = result.fileCount
+        ? `${t.batchHtmlGenerated} ${result.matchedCount ?? 0}/${result.fileCount} ${t.batchMatched}, ${result.warningCount ?? 0} ${t.batchWarnings}`
+        : t.htmlGenerated;
+      const advisory = result.pdfAuditAdvisory
+        ? form.locale === "zh-CN" ? " PDF 结构审阅尚有待确认的问题。" : " PDF structure review has outstanding findings."
+        : "";
+      showGenerationStatus(generated + advisory);
       await saveProject(result.outputPath, "line");
       const openError = await window.workshop.openPath(result.outputPath);
       if (openError) throw new Error(openError);

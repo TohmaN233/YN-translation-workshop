@@ -3944,12 +3944,16 @@ ipcMain.handle("html:generateLineReview", async (event, args: GenerateLineHtmlAr
     at: new Date().toISOString(), elapsedMs: performance.now()-started, ...detail })+"\n");
   await record("requested");
   try {
+    const auditStatus={advisory:false};
     const result = await withPdfPreparationContext({signal,
-      onStage:(phase,details)=>{if(!event.sender.isDestroyed())event.sender.send('html:lineGenerationProgress',{requestId,sourcePath:(details as {sourcePath?:string})?.sourcePath??args.sourcePath,phase,page:0,totalPages:0});},
+      onStage:(phase,details)=>{
+        if(phase==='accepted-with-issues')auditStatus.advisory=true;
+        if(!event.sender.isDestroyed())event.sender.send('html:lineGenerationProgress',{requestId,sourcePath:(details as {sourcePath?:string})?.sourcePath??args.sourcePath,phase,page:0,totalPages:0});
+      },
       onProgress:(page,totalPages)=>progress(args.sourcePath,page,totalPages)},()=>generateLineReview(args,progress));
     signal.throwIfAborted();
     await record("completed", { outputPath: result.outputPath });
-    return result;
+    return {...result,...(auditStatus.advisory&&{pdfAuditAdvisory:true})};
   } catch (error) {
     try { await record("failed", { error: error instanceof Error ? error.message : String(error) }); }
     catch (diagnosticError) { throw new AggregateError([error, diagnosticError], "HTML generation and diagnostic persistence failed."); }

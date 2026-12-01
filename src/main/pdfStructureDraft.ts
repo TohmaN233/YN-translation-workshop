@@ -219,8 +219,39 @@ export function revisePdfStructureDraft(base:PdfLayout,draft:PdfStructureDraft,i
       const touched=new Set(patchIds),indexes=result.plan.paragraphs.flatMap((paragraph,index)=>paragraph.physicalLines.some(id=>touched.has(id))?[index]:[]);
       const previous=indexes.flatMap(index=>result.plan.paragraphs[index].physicalLines);
       if(previous.length!==patchIds.length||previous.some(id=>!touched.has(id)))fail(`paragraph patch must replace the complete ID union of every touched owner; partial groups are forbidden. Complete touched owners in current source order: ${JSON.stringify(indexes.map(index=>{const {physicalLines,kind}=result.plan.paragraphs[index];return {physicalLines,kind};}))}. Missing physical IDs: ${JSON.stringify(previous.filter(id=>!touched.has(id)))}. Submitted physical IDs: ${JSON.stringify(patchIds)}. Use explicit splits:[{beforePhysicalLine:SOURCE_ID,kind,reason}] to retain the prefix and complete suffix automatically, or submit explicit paragraphs covering this exact complete owner union. The rejected revision changed no source ownership.`);
-      const removed=new Set(indexes),first=indexes[0];
-      result.plan.paragraphs=result.plan.paragraphs.flatMap((paragraph,index)=>index===first?structuredClone(paragraphs):removed.has(index)?[]:[paragraph]);
+      // Independent edits stay where their old owners were. Only a replacement
+      // that actually joins old owners can share an insertion point with them.
+      const ownerById=new Map<number,number>();
+      const parents=new Map<number,number>();
+      for(const index of indexes){
+        parents.set(index,index);
+        for(const id of result.plan.paragraphs[index].physicalLines)ownerById.set(id,index);
+      }
+      function firstOwner(index:number):number {
+        while(parents.get(index)!==index){
+          const parent=parents.get(index)!;
+          parents.set(index,parents.get(parent)!);
+          index=parents.get(index)!;
+        }
+        return index;
+      }
+      for(const paragraph of paragraphs){
+        let first=firstOwner(ownerById.get(paragraph.physicalLines[0])!);
+        for(const id of paragraph.physicalLines.slice(1)){
+          const other=firstOwner(ownerById.get(id)!);
+          parents.set(Math.max(first,other),Math.min(first,other));
+          first=Math.min(first,other);
+        }
+      }
+      const replacements=new Map<number,PdfStructureParagraph[]>();
+      for(const paragraph of paragraphs){
+        const first=firstOwner(ownerById.get(paragraph.physicalLines[0])!);
+        const group=replacements.get(first)??[];
+        group.push(structuredClone(paragraph));
+        replacements.set(first,group);
+      }
+      result.plan.paragraphs=result.plan.paragraphs.flatMap((paragraph,index)=>
+        replacements.get(index)??(parents.has(index)?[]:[paragraph]));
     }
   };
   replace(input.paragraphs??[]);

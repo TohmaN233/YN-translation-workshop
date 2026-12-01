@@ -51,8 +51,10 @@ const separated=protectPdfText({items:[item('const a = 1;',20),item('explanation
   [{operator:1,text:'const a = 1;',color:[0,0,0]},{operator:2,text:'explanation',color:[0,0,0]}],()=>'',2);
 assert.equal(separated.items[0].protection,'code');assert.equal(separated.items[1].protection,undefined);
 assert.equal(protectPdfText({items:[item('x + y')],styles:{}},null,[{operator:1,text:'x + y',color:[0,0,0]}],()=>'',2).items[0].protection,'math');
-assert.throws(()=>protectPdfText({items:[{type:'beginMarkedContent',tag:'Formula'},item('x=2'),{type:'endMarkedContent'},item('prose',40)],styles:{}},null,
-  [{operator:1,text:'x=2prose',color:[0,0,0]}],()=>'',3),/shares a text paint/);
+const mixedItems = {items:[{type:'beginMarkedContent',tag:'Formula'},item('x=2'),{type:'endMarkedContent'},item('prose',40)],styles:{}};
+const mixed = protectPdfText(mixedItems,null,[{operator:1,text:'x=2prose',color:[0,0,0]}],()=>'',3);
+assert.deepEqual(mixed.partial.get(1), [{operator:1,start:0,end:3}]);
+assert.throws(()=>protectPdfText(mixedItems,null,[{operator:1,text:'x=2?prose',color:[0,0,0]}],()=>'',3),/unbound glyphs/);
 
 const root=await mkdtemp(path.join(os.tmpdir(),'yn-pdf-protection-'));
 try {

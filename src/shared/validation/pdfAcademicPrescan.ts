@@ -6,6 +6,9 @@ export interface PdfPreservedSpan {
 }
 type SourceBlock = {line: number; page: number; text: string; protection?: string; x?: number; y?: number};
 const identifier = '[A-Za-z][A-Za-z0-9_]*(?:[-.][A-Za-z0-9_]+)*';
+const doiIdentifier = String.raw`(?:doi:\s*)?10\.\d{4,9}/[^\s<>]+`;
+const referenceIdentifiers = new RegExp(String.raw`https?://[^\s<>]+|\b${doiIdentifier}|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`, 'giu');
+export const withoutPdfReferenceIdentifiers = (text: string) => text.replace(referenceIdentifiers, ' ');
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const boundary = (text: string, start: number, end: number) => !/[A-Za-z0-9_]/u.test(text[start-1]??'') && !/[A-Za-z0-9_]/u.test(text[end]??'');
 const ordinaryIdentifier = /^(?:the|a|an|this|that|these|those|our|your|their|its|my|his|her|any|each|all|some|other|another|no|new|old|given|software|version|for|is|was|contains|provides|implements|supports|uses|offers|includes|has|can|will)$/iu;
@@ -76,7 +79,7 @@ export function scanPdfPreservedSpans(blocks: SourceBlock[]): PdfPreservedSpan[]
     }
     const label=block.text.match(/^\s*\((?:[a-z]|[ivxlcdm]+|[A-Z]|[IVXLCDM]+)\)/u);
     if(label) {const start=label[0].indexOf('(');add(start,label[0].length,'label');}
-    for(const match of block.text.matchAll(/https?:\/\/[^\s<>]+|\b(?:doi:\s*)?10\.\d{4,9}\/[^\s<>]+|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/giu)) {
+    for(const match of block.text.matchAll(referenceIdentifiers)) {
       const text=match[0].replace(/[.,;)]*$/u,'');add(match.index!,match.index!+text.length,'reference');
     }
     found.sort((a,b)=>a.start-b.start||b.end-a.end);

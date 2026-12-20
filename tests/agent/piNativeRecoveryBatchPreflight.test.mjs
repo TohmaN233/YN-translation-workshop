@@ -15,7 +15,7 @@ import { resolveTranslationCandidatePath } from "../../src/main/agent/writeTrans
 import { prepareTranslationStagingCandidate, writeTranslationLines } from "../../src/main/agent/writeTranslationChunk.ts";
 import { splitTextLines } from "../../src/shared/validation/translationValidator.ts";
 import { NonRetryableAssignmentError } from "../../src/main/agent/piNative/assignmentFailure.ts";
-import { BACKGROUND_CONTEXT, MemorySessionRepo } from "@earendil-works/pi-agent-core/node";
+import { BACKGROUND_CONTEXT, MemorySessionRepo } from "@earendil-works/pi-agent-core-v4/node";
 import { PiSessionAgentRuntime } from "../../src/main/agent/piNative/sessionAgentRuntime.ts";
 import { appendYnSessionHostState, createProofreadHostState, loadYnSessionHostState } from "../../src/main/agent/piNative/proofreadSessionState.ts";
 import { readSessionEntries, appendSessionCustomEntry } from "../../src/main/agent/piNative/sessionAccess.ts";

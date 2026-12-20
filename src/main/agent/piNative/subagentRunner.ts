@@ -6,14 +6,8 @@ import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeTextFileAtomically } from "../../atomicFile.ts";
 
-import {
-  BACKGROUND_CONTEXT,
-  type AfterToolCallContext,
-  type AfterToolCallResult,
-  type AgentMessage,
-  type AgentTool,
-  type Session
-} from "@earendil-works/pi-agent-core/node";
+import type { AfterToolCallContext, AfterToolCallResult, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import { BACKGROUND_CONTEXT, type Session } from "@earendil-works/pi-agent-core-v4/node";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import {
   closeOpenAICodexWebSocketSessions,

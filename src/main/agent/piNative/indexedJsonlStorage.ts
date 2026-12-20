@@ -7,7 +7,7 @@ import {
   type Context, type Storage, type Write, type CommittedWrite, type Entry, type EntryStructure,
   type CommitResult, type SessionStats, type StorageBranchScan, type EntryScan, type UsageScan,
   type UsageRow, type Value, type StoredValue, type ValueList, type ListReadOptions, type ListElement,
-} from "@earendil-works/pi-agent-core/node";
+} from "@earendil-works/pi-agent-core-v4/node";
 import { readJsonlRecords, parseNativeTransaction, TornJsonlTailError, type NativeJsonlHeader } from "./jsonlRecords.ts";
 import type { HostRestorePoint } from "./hostRestorePoint.ts";
 import { advanceHostRestorePoint } from "./hostRestorePoint.ts";

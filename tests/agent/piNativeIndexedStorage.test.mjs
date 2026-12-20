@@ -3,8 +3,8 @@ import { mkdtemp, writeFile, readFile, appendFile, stat, rm, open } from "node:f
 import os from "node:os";
 import path from "node:path";
 import { constants as bufferConstants } from "node:buffer";
-import { BACKGROUND_CONTEXT as ctx, withAbortSignal, MemorySessionRepo, StorageBackedSession, value, list, setValue, insertEntry, createForkSnapshot } from "@earendil-works/pi-agent-core/node";
-import { createStorageConformance } from "@earendil-works/pi-agent-core/harness/session/testing";
+import { BACKGROUND_CONTEXT as ctx, withAbortSignal, MemorySessionRepo, StorageBackedSession, value, list, setValue, insertEntry, createForkSnapshot } from "@earendil-works/pi-agent-core-v4/node";
+import { createStorageConformance } from "@earendil-works/pi-agent-core-v4/harness/session/testing";
 import { IndexedJsonlStorage, JsonlAppendFailedError, JsonlSourceChangedError } from "../../src/main/agent/piNative/indexedJsonlStorage.ts";
 import { readJsonlRecords, TornJsonlTailError } from "../../src/main/agent/piNative/jsonlRecords.ts";
 

@@ -48,7 +48,9 @@ async function buildVerifier(entryPoint, outputName) {
       "@earendil-works/pi-ai",
       "@earendil-works/pi-ai/*",
       "@earendil-works/pi-agent-core",
-      "@earendil-works/pi-agent-core/*"
+      "@earendil-works/pi-agent-core/*",
+
+      "@earendil-works/pi-agent-core-v4"
     ]
   });
   return outfile;

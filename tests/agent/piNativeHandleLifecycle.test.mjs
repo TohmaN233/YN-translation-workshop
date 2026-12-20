@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { BACKGROUND_CONTEXT, StorageBackedSession } from '@earendil-works/pi-agent-core/node';
+import { BACKGROUND_CONTEXT, StorageBackedSession } from '@earendil-works/pi-agent-core-v4/node';
 import { createModels, fauxProvider } from '@earendil-works/pi-ai';
 import { PiSessionRepository } from '../../src/main/agent/piNative/sessionRepository.ts';
 import { PiNativeSessionService } from '../../src/main/agent/piNative/sessionService.ts';

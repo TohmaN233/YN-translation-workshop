@@ -156,12 +156,6 @@ export function defaultThinkingLevelForModel(model: { id: string } | undefined):
   return supported[0] ?? "off";
 }
 
-function requestedConcreteLevel(value: ThinkingLevel | undefined): ModelThinkingLevel | "auto" | undefined {
-  if (!value || value === "auto") return value;
-  if (value === "max") return "xhigh";
-  return value;
-}
-
 /** Resolve the thinking level that may actually be sent for this model. */
 export function resolveThinkingLevelForModel(
   model: { id: string } | undefined,
@@ -176,12 +170,11 @@ export function resolveThinkingLevelForModel(
     }
     return "off";
   }
-  const requested = requestedConcreteLevel(value);
-  const concrete = !requested || requested === "auto"
+  const concrete = !value || value === "auto"
     ? defaultThinkingLevelForModel(model)
-    : officialThinkingContract(model.id) && (requested === "off" || requested === "minimal")
+    : officialThinkingContract(model.id) && (value === "off" || value === "minimal")
       ? defaultThinkingLevelForModel(model)
-    : requested;
+      : value;
   const resolved = clampThinkingLevel(asPiModel(model), concrete);
   if (value && value !== "auto" && value !== resolved) {
     console.info("[thinking-level] clamped to model-supported effort", {

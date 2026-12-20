@@ -27,7 +27,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       type: "openai_compatible",
       name: "ChatGPT (OAuth)",
       baseUrl: "https://chatgpt.com/backend-api",
-      model: "gpt-5.5",
+      model: "gpt-6.2-sol",
       piProviderId: "openai-codex",
       thinkingLevel: "medium"
     }
@@ -182,7 +182,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
       type: "openai_compatible",
       name: "Groq",
       baseUrl: "https://api.groq.com/openai/v1",
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
       piProviderId: "groq"
     }
   },

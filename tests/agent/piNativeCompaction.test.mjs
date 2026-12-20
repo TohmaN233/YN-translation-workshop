@@ -506,17 +506,7 @@ const successfulOverflowFaux = fauxProvider({
   tokensPerSecond: 10_000
 });
 successfulOverflowFaux.setResponses([
-  {
-    ...fauxAssistantMessage(fauxText("The requested translation answer completed before automatic compaction.")),
-    usage: {
-      input: 25_000,
-      output: 32,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 25_032,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
-    }
-  },
+  fauxAssistantMessage(fauxText("The requested translation answer completed before automatic compaction.")),
   fauxAssistantMessage(fauxText("## Goal\nPreserve the completed answer while compacting an oversized successful turn."))
 ]);
 const successfulOverflowModels = createModels();
@@ -540,10 +530,17 @@ try {
     tools: []
   });
 
-  await runtime.prompt("Return the completed translation answer.");
+  const compactionReasons = [];
+  runtime.subscribe(event => {
+    if (event.type === "compaction_start") compactionReasons.push(event.reason);
+  });
+  // Pi calculates usage from the submitted prompt and reports the cold
+  // cached prefix in cacheWrite. The new input crosses the model window.
+  await runtime.prompt(`Return the completed translation answer. ${"p".repeat(80_000)}`);
 
   const entries = await readSessionEntries(session);
   assert.equal(entries.filter((entry) => entry.type === "compaction").length, 1);
+  assert.deepEqual(compactionReasons, ["overflow"]);
   assert.equal(successfulOverflowFaux.state.callCount, 2, "a successful overflow compacts but must not call Agent.continue()");
   assert.ok(entries.some((entry) => (
     entry.type === "message"
@@ -565,20 +562,10 @@ const lengthOverflowFaux = fauxProvider({
   tokensPerSecond: 10_000
 });
 lengthOverflowFaux.setResponses([
-  {
-    ...fauxAssistantMessage([], {
-      stopReason: "length",
-      errorMessage: "maximum context length exceeded"
-    }),
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
-    }
-  },
+  fauxAssistantMessage([], {
+    stopReason: "length",
+    errorMessage: "maximum context length exceeded"
+  }),
   fauxAssistantMessage(fauxText("## Goal\nRecover a zero-output length overflow in the same Pi turn.")),
   fauxAssistantMessage(fauxText("The length-overflow turn resumed after native Pi compaction."))
 ]);
@@ -602,10 +589,15 @@ try {
     systemPrompt: "Recover context overflow with native Pi compaction.",
     tools: []
   });
+  const compactionReasons = [];
+  runtime.subscribe(event => {
+    if (event.type === "compaction_start") compactionReasons.push(event.reason);
+  });
   await runtime.prompt(`Continue after a zero-output length overflow. ${"p".repeat(160_000)}`);
 
   const entries = await readSessionEntries(session);
   assert.equal(entries.filter((entry) => entry.type === "compaction").length, 1);
+  assert.equal(compactionReasons[0], "overflow");
   assert.ok(
     lengthOverflowFaux.state.callCount >= 3 && lengthOverflowFaux.state.callCount <= 4,
     "length overflow must compact and retry exactly once; an oversized recovered turn may trigger one final threshold check"

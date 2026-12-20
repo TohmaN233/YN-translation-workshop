@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
-import { JsonlSessionRepo,NodeExecutionEnv,BACKGROUND_CONTEXT,insertUsage } from '@earendil-works/pi-agent-core/node';
+import { JsonlSessionRepo,NodeExecutionEnv,BACKGROUND_CONTEXT,insertUsage } from '@earendil-works/pi-agent-core-v4/node';
 import { appendSessionMessage,appendSessionCustomEntry,readSessionEntries,readSessionContext } from '../../src/main/agent/piNative/sessionAccess.ts';
 import { compactPiSessionFile,upgradePiSessionStorage } from '../../src/main/agent/piNative/sessionStorageMaintenance.ts';
 import { hostStateHash } from '../../src/main/agent/piNative/hostStateDelta.ts';

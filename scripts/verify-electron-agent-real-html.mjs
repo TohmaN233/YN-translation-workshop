@@ -31,7 +31,9 @@ try {
       "@earendil-works/pi-ai",
       "@earendil-works/pi-ai/*",
       "@earendil-works/pi-agent-core",
-      "@earendil-works/pi-agent-core/*"
+      "@earendil-works/pi-agent-core/*",
+
+      "@earendil-works/pi-agent-core-v4"
     ]
   });
 

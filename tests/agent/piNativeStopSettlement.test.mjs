@@ -8,7 +8,7 @@ import {PiNativeSessionService} from '../../src/main/agent/piNative/sessionServi
 import {appendYnSessionHostState} from '../../src/main/agent/piNative/proofreadSessionState.ts';
 import {PiSessionRepository} from '../../src/main/agent/piNative/sessionRepository.ts';
 import {appendSessionMessage,readSessionEntries} from '../../src/main/agent/piNative/sessionAccess.ts';
-import {BACKGROUND_CONTEXT} from '@earendil-works/pi-agent-core/node';
+import {BACKGROUND_CONTEXT} from '@earendil-works/pi-agent-core-v4/node';
 
 const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
 async function bounded(promise,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label)),3000);})]);}finally{clearTimeout(timer);}}

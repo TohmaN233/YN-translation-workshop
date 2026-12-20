@@ -7,7 +7,7 @@ import {
   fauxProvider,
   fauxText
 } from "@earendil-works/pi-ai";
-import { MemorySessionRepo } from "@earendil-works/pi-agent-core/node";
+import { MemorySessionRepo } from "@earendil-works/pi-agent-core-v4/node";
 
 import { compactSubagentCards } from "../../src/main/agent/piNative/sessionService.ts";
 import { PiSessionAgentRuntime } from "../../src/main/agent/piNative/sessionAgentRuntime.ts";

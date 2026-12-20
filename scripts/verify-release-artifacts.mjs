@@ -45,6 +45,7 @@ assert.match(appUpdate, /^owner:\s*TohmaN233$/m, "Packaged update owner is incor
 assert.match(appUpdate, /^repo:\s*YN-translation-workshop$/m, "Packaged update repository is incorrect");
 
 const archiveEntries = new Set(listPackage(asarPath).map((entry) => entry.replaceAll("\\", "/")));
+const v4SessionModule = "node_modules/@earendil-works/pi-agent-core-v4";
 const agentApiFiles = ["agent-tools/yn-agent-server.mjs", "agent-tools/yn-agent-client.mjs", "agent-tools/yn-agent-transport.mjs",
   "docs/agent-api.md", "docs/agent-api.en.md"];
 for (const requiredEntry of [
@@ -84,8 +85,8 @@ for (const requiredEntry of [
   "/node_modules/js-yaml/package.json",
   "/node_modules/@earendil-works/pi-ai/package.json",
   "/node_modules/@earendil-works/pi-agent-core/package.json",
-  "/node_modules/@earendil-works/chord/package.json",
-  "/node_modules/@earendil-works/pi-telemetry/package.json",
+  `/${v4SessionModule}/package.json`,
+  `/${v4SessionModule}/dist/node.js`,
 ]) {
   assert.ok(archiveEntries.has(requiredEntry), `Packaged app is missing ${requiredEntry}`);
 }
@@ -147,18 +148,44 @@ for (const entry of ["dist/main/main.js", "dist/main/preload.cjs", "dist/main/pr
   );
 }
 assert.equal(packedPackage.version, packageJson.version, "Packaged app version is stale");
-const packedPiDependencies = {};
-for (const dependency of ["pi-ai", "pi-agent-core", "chord", "pi-telemetry"]) {
-  const dependencyPath = path.join("node_modules", "@earendil-works", dependency, "package.json");
-  const packedDependency = JSON.parse(extractFile(asarPath, dependencyPath).toString("utf8"));
-  const installedDependency = JSON.parse(readFileSync(path.join(rootDir, dependencyPath), "utf8"));
-  assert.equal(packedDependency.version, installedDependency.version, `Packaged Pi dependency is stale: ${dependency}`);
-  packedPiDependencies[dependency] = packedDependency.version;
-  if (dependency === "pi-ai" || dependency === "pi-agent-core") {
-    assert.equal(packedDependency.version, packageJson.dependencies[`@earendil-works/${dependency}`],
-      `Packaged Pi core does not match the exact pin: ${dependency}`);
+function resolvePiManifest(directory, name, exists) {
+  // electron-builder can hoist the two Pi generations differently than npm.
+  // Resolve each package from the module that imports it, as Node does.
+  for (;;) {
+    if (path.posix.basename(directory) !== "node_modules") {
+      const manifest = path.posix.join(directory, "node_modules", "@earendil-works", name, "package.json");
+      if (exists(manifest)) return manifest;
+    }
+    if (!directory) break;
+    const parent = path.posix.dirname(directory);
+    directory = parent === "." ? "" : parent;
   }
+  assert.fail(`Missing Pi dependency ${name}`);
 }
+function verifyPiDependency(name, owner = { packedDir: "", localDir: "" }) {
+  const packedPath = resolvePiManifest(owner.packedDir, name, file => archiveEntries.has(`/${file}`));
+  const localPath = resolvePiManifest(owner.localDir, name, file => existsSync(path.join(rootDir, file)));
+  const packed = JSON.parse(extractFile(asarPath, path.normalize(packedPath)).toString("utf8"));
+  const local = JSON.parse(readFileSync(path.join(rootDir, localPath), "utf8"));
+  assert.equal(packed.name, local.name, `Packaged Pi dependency has the wrong identity: ${name}`);
+  assert.equal(packed.version, local.version, `Packaged Pi dependency version differs for ${owner.packedDir || "the app"}: ${name}`);
+  return { name: packed.name, version: packed.version, packedDir: path.posix.dirname(packedPath), localDir: path.posix.dirname(localPath) };
+}
+const ai = verifyPiDependency("pi-ai");
+const core = verifyPiDependency("pi-agent-core");
+assert.equal(ai.version, packageJson.dependencies["@earendil-works/pi-ai"]);
+assert.equal(core.version, packageJson.dependencies["@earendil-works/pi-agent-core"]);
+assert.equal(verifyPiDependency("pi-ai", core).version, ai.version);
+const telemetry = verifyPiDependency("pi-telemetry", ai);
+const legacy = verifyPiDependency("pi-agent-core-v4");
+assert.equal(`npm:${legacy.name}@${legacy.version}`, packageJson.dependencies["@earendil-works/pi-agent-core-v4"]);
+const legacyAi = verifyPiDependency("pi-ai", legacy);
+verifyPiDependency("pi-telemetry", legacyAi);
+const chord = verifyPiDependency("chord", legacy);
+const packedPiDependencies = {
+  "pi-ai": ai.version, "pi-agent-core": core.version, "pi-telemetry": telemetry.version,
+  "pi-agent-core-v4": legacy.version, "pi-ai-v4": legacyAi.version, chord: chord.version
+};
 assert.equal(packedUpdater.version, "6.8.9", "Packaged electron-updater version is unexpected");
 assert.equal(packedCheerio.version, "1.2.0", "Packaged web-reference HTML parser version is unexpected");
 assert.doesNotMatch(

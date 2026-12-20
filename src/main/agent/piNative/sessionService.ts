@@ -1,17 +1,15 @@
 import { readSessionContext, appendSessionMessage, appendSessionCustomEntry, getDiskSessionAccess } from "./sessionAccess.ts";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/node";
+import type { AgentTool, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import {
+  BACKGROUND_CONTEXT,
   DEFAULT_COMPACTION_SETTINGS,
   estimateContextTokens,
   shouldCompact,
-  type AgentTool,
-  type AgentMessage,
-  type Session,
-  type ThinkingLevel
-} from "@earendil-works/pi-agent-core/node";
+  type Session
+} from "@earendil-works/pi-agent-core-v4/node";
 import type { ImageContent } from "@earendil-works/pi-ai";
 
 import type {

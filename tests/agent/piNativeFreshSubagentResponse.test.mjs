@@ -1,4 +1,4 @@
-import { MemorySessionRepo, BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/node";
+import { MemorySessionRepo, BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core-v4/node";
 import { appendSessionMessage } from "../helpers/pi-session.mjs";
 import { strict as assert } from "node:assert";
 

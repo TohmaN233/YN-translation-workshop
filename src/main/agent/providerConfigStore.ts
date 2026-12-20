@@ -27,6 +27,7 @@ const LEGACY_PRESET_BASE_URLS: Record<string, string[]> = {
 };
 
 const LEGACY_PRESET_MODELS: Record<string, string[]> = {
+  "openai-chatgpt": ["gpt-5.5"],
   "moonshot-kimi-api": ["moonshot-v1-32k"]
 };
 

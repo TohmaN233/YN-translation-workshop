@@ -2,7 +2,7 @@ import { readSessionContext } from "./sessionAccess.ts";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 
-import type { AgentMessage } from "@earendil-works/pi-agent-core/node";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import type { PiSessionPromptRequest } from "../../../shared/agent/piSessionContract.ts";
 import type { createPiModelSelection } from "./providerRegistry.ts";

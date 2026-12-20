@@ -1,6 +1,16 @@
 import { readSessionContext, readSessionEntries, appendSessionMessage, appendSessionCustomEntry, appendSessionCompaction } from "./sessionAccess.ts";
 import {
   Agent,
+  type AfterToolCallContext,
+  type AfterToolCallResult,
+  type BeforeToolCallContext,
+  type BeforeToolCallResult,
+  type AgentEvent,
+  type AgentMessage,
+  type AgentTool,
+  type ThinkingLevel
+} from "@earendil-works/pi-agent-core";
+import {
   BACKGROUND_CONTEXT,
   withAbortSignal,
   calculateContextTokens,
@@ -10,16 +20,8 @@ import {
   estimateContextTokens,
   prepareCompaction,
   shouldCompact,
-  type AfterToolCallContext,
-  type AfterToolCallResult,
-  type BeforeToolCallContext,
-  type BeforeToolCallResult,
-  type AgentEvent,
-  type AgentMessage,
-  type AgentTool,
-  type Session,
-  type ThinkingLevel
-} from "@earendil-works/pi-agent-core/node";
+  type Session
+} from "@earendil-works/pi-agent-core-v4/node";
 import {
   createAssistantMessageEventStream,
   getCurrentSystemPrompt,
@@ -700,16 +702,23 @@ export class PiSessionAgentRuntime {
       const preparationResult = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS);
       if (!preparationResult.ok) throw preparationResult.error;
       if (!preparationResult.value) throw new Error("Nothing to compact");
+      const model = this.agent.state.model;
+      // The v4 summary builder only uses Models.completeSimple. Send its request
+      // through the same current provider registry as the live Agent.
+      type LegacyCompactionModels = Parameters<typeof compactSession>[1];
+      const compactionModels = {
+        completeSimple: (_model, context, options) => this.models.completeSimple(model, context, options)
+      } satisfies Pick<LegacyCompactionModels, "completeSimple">;
       const result = await compactSession(
-          preparationResult.value,
-          this.models,
-          this.agent.state.model,
-          customInstructions,
-          this.agent.state.thinkingLevel,
-          undefined,
-          undefined,
-          withAbortSignal(controller.signal, BACKGROUND_CONTEXT)
-        );
+        preparationResult.value,
+        compactionModels as LegacyCompactionModels,
+        model,
+        customInstructions,
+        this.agent.state.thinkingLevel,
+        undefined,
+        undefined,
+        withAbortSignal(controller.signal, BACKGROUND_CONTEXT)
+      );
       assertNotAborted();
       if (!result.ok) throw result.error;
       const entryId = await this.runSessionOperation(() => {
@@ -913,10 +922,17 @@ export class PiSessionAgentRuntime {
     if (!assistant) return false;
     const model = this.agent.state.model;
     const sameModel = assistant.provider === model.provider && assistant.model === model.id;
+    // Pi's overflow check sums input and cache reads. Cache writes are also
+    // prompt tokens when an adapter reports cached and uncached input separately.
+    const { usage } = assistant;
+    const contextOverflow = isContextOverflow(usage.cacheWrite > 0 ? {
+      ...assistant,
+      usage: { ...usage, input: usage.input + usage.cacheWrite }
+    } : assistant, model.contextWindow);
 
     if (
       sameModel
-      && !isContextOverflow(assistant, model.contextWindow)
+      && !contextOverflow
       && isExpiredProviderAuthError(assistant.errorMessage)
     ) {
       const refreshed = await this.refreshExpiredProviderAuth?.(this.agent.state.model);
@@ -928,7 +944,7 @@ export class PiSessionAgentRuntime {
 
     if (
       sameModel
-      && !isContextOverflow(assistant, model.contextWindow)
+      && !contextOverflow
       && isRetryableAssistantError(assistant)
       && await this.prepareRetry(assistant)
     ) {
@@ -945,7 +961,7 @@ export class PiSessionAgentRuntime {
       this.retryAttempt = 0;
     }
     if (!sameModel) return false;
-    if (!isContextOverflow(assistant, model.contextWindow)) {
+    if (!contextOverflow) {
       if (assistant.stopReason === "aborted") return false;
       const directContextTokens = assistant.usage ? calculateContextTokens(assistant.usage) : 0;
       const contextTokens = assistant.stopReason === "error" || directContextTokens === 0

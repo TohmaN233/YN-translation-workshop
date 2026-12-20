@@ -1,4 +1,5 @@
-import { BACKGROUND_CONTEXT, type AgentTool, type Session, type ThinkingLevel } from "@earendil-works/pi-agent-core/node";
+import type { AgentTool, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { BACKGROUND_CONTEXT, type Session } from "@earendil-works/pi-agent-core-v4/node";
 import { PI_SESSION_BRANCH } from "./sessionAccess.ts";
 
 export interface PdfStructurePreparationRequest {

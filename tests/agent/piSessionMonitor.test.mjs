@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BACKGROUND_CONTEXT, JsonlSessionRepo, NodeExecutionEnv, branchTip, insertEntry, insertUsage, setValue, appendList, list }
-  from "@earendil-works/pi-agent-core/node";
+  from "@earendil-works/pi-agent-core-v4/node";
 
 function jsonl(entries) {
   return `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`;

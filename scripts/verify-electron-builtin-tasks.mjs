@@ -10,7 +10,7 @@ const tempDir = await mkdtemp(path.join(root, ".tmp-electron-builtin-tasks-"));
 const userDataDir = await mkdtemp(path.join(root, ".tmp-electron-builtin-user-"));
 let smokeProvider;
 try {
-  const external = ["pdfjs-dist", "pdfjs-dist/*", "pdf-lib", "@pdf-lib/fontkit", "@napi-rs/canvas", "electron", "electron-updater", "electron-updater/*", "extract-zip", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*"];
+  const external = ["pdfjs-dist", "pdfjs-dist/*", "pdf-lib", "@pdf-lib/fontkit", "@napi-rs/canvas", "electron", "electron-updater", "electron-updater/*", "extract-zip", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*", "@earendil-works/pi-agent-core-v4"];
   // Independent upstream baseline: no YN imports or product window lifecycle.
   const baselinePath = path.join(tempDir, "browser-view-baseline.mjs");
   await writeFile(baselinePath, `import { app, BrowserWindow, BrowserView } from "electron";

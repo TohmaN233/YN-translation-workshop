@@ -4,6 +4,10 @@
 
 Recorded version changes. Public availability and downloads follow [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases).
 
+## What's new in 2.3.1
+
+- Upgrade Pi and restore automatic Codex OAuth model catalog updates.
+
 ## What's new in 2.3.0
 
 - Improve PDF format support.

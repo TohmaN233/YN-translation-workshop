@@ -4,6 +4,10 @@
 
 以下保留已记录的版本变化；公开发行与下载以 [Releases](https://github.com/TohmaN233/YN-translation-workshop/releases) 为准。
 
+## 2.3.1 更新
+
+- 升级 Pi，更新 Codex OAuth 模型目录并恢复自动刷新。
+
 ## 2.3.0 更新
 
 - 加强 PDF 格式支持。

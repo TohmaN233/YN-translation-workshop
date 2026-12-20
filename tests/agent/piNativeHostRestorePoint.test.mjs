@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile, writeFile, copyFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { BACKGROUND_CONTEXT, StorageBackedSession, branchTip } from '@earendil-works/pi-agent-core/node';
+import { BACKGROUND_CONTEXT, StorageBackedSession, branchTip } from '@earendil-works/pi-agent-core-v4/node';
 import { IndexedJsonlStorage } from '../../src/main/agent/piNative/indexedJsonlStorage.ts';
 import { registerDiskSession, unregisterDiskSession, appendSessionCustomEntry } from '../../src/main/agent/piNative/sessionAccess.ts';
 import { compactPiSessionFile } from '../../src/main/agent/piNative/sessionStorageMaintenance.ts';

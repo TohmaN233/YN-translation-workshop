@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {readFile} from 'node:fs/promises';
-import type {AgentTool} from '@earendil-works/pi-agent-core/node';
+import type {AgentTool} from '@earendil-works/pi-agent-core';
 import {Type} from 'typebox';
-import type {ThinkingLevel} from '@earendil-works/pi-agent-core/node';
+import type {ThinkingLevel} from '@earendil-works/pi-agent-core';
 import {applyPdfStructurePlan,type PdfStructurePlan} from './pdfStructurePlan.ts';
 import {pdfProtectionHash,type PdfLayout,type PdfStructureAuditAdvisory} from './pdfTypes.ts';
 import {createPdfStructureDraft,revisePdfStructureDraft,resolvePdfStructureMerges,expandPdfStructureSplits,type PdfStructureDraftPatch} from './pdfStructureDraft.ts';

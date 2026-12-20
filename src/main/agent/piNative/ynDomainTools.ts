@@ -7,7 +7,7 @@ import { access, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { readRequiredWorkflowText, withRequiredWorkflowFile } from "../requiredWorkflowFile.ts";
 
-import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core/node";
+import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { validateProofreadReplacement } from "../../../shared/validation/proofreadReplacement.ts";
 

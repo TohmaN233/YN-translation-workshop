@@ -1,7 +1,17 @@
 import type { AgentEvent, AgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { BashExecutionMessage, BranchSummaryMessage, CompactionSummaryMessage, CustomMessage } from "@earendil-works/pi-agent-core-v4/node";
 import type { Model } from "@earendil-works/pi-ai";
 import type { CanonicalCustomPreserveRule } from "../validation/customPreserveRules.ts";
 import type { YnTaskPreparationRequest } from "./taskPreparation.ts";
+
+declare module "@earendil-works/pi-agent-core" {
+  interface CustomAgentMessages {
+    bashExecution: BashExecutionMessage;
+    branchSummary: BranchSummaryMessage;
+    compactionSummary: CompactionSummaryMessage;
+    custom: CustomMessage;
+  }
+}
 
 export const YN_WORKFLOW_SUBAGENT_COUNT = 3;
 export const YN_DEFAULT_SPLIT_SIZE = 500;

@@ -1,8 +1,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 
-// One-time migration input generated from the official Pi 0.80.6 catalog:
-// only IDs removed by 0.99.1. Never used as a current model list; records are
-// activated only when the user already explicitly configured the same ID.
+// Models removed from newer official Pi catalogs. These records supplement
+// the registry only when the same model ID is present in the user's settings.
 export const PI_LEGACY_CONFIGURED_MODELS = {
   "anthropic": [
     {
@@ -150,6 +149,20 @@ export const PI_LEGACY_CONFIGURED_MODELS = {
     }
   ],
   "groq": [
+    {
+      "id": "llama-3.3-70b-versatile",
+      "name": "Llama 3.3 70B",
+      "api": "openai-completions",
+      "provider": "groq",
+      "baseUrl": "https://api.groq.com/openai/v1",
+      "reasoning": false,
+      "input": ["text"],
+      "cost": { "input": 0.59, "output": 0.79, "cacheRead": 0, "cacheWrite": 0 },
+      "contextWindow": 131072,
+      "maxTokens": 32768,
+      "compat": { "supportsStrictMode": true },
+      "type": "chat"
+    },
     {
       "id": "meta-llama/llama-4-scout-17b-16e-instruct",
       "name": "Llama 4 Scout 17B 16E",

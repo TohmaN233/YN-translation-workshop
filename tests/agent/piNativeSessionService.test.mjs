@@ -12,7 +12,7 @@ import {
   fauxThinking,
   fauxToolCall
 } from "@earendil-works/pi-ai";
-import { StorageBackedSession as Session } from "@earendil-works/pi-agent-core/node";
+import { StorageBackedSession as Session } from "@earendil-works/pi-agent-core-v4/node";
 import { Type } from "typebox";
 import { buildProductYnSystemPrompt, PiNativeSessionService } from "../../src/main/agent/piNative/sessionService.ts";
 import { createYnDomainRunContract } from "../../src/main/agent/piNative/domainRunContract.ts";

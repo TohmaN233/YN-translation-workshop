@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AgentTool } from "@earendil-works/pi-agent-core/node";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import type { PiSessionPromptRequest } from "../../../shared/agent/piSessionContract.ts";
 import { normalizeTaskPreparationRequest, type YnTaskPreparationRequest } from "../../../shared/agent/taskPreparation.ts";

@@ -2,8 +2,8 @@ import { link, mkdir, open, readFile, readdir, realpath, rm } from "node:fs/prom
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { decodeProjectPaths } from "../../projectPaths.ts";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/harness/context";
-import { withAbortSignal } from "@earendil-works/pi-agent-core/harness/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core-v4/harness/context";
+import { withAbortSignal } from "@earendil-works/pi-agent-core-v4/harness/context";
 import { IndexedJsonlStorage } from "./indexedJsonlStorage.ts";
 import { getDiskSessionAccess, getOpenDiskSession, registerDiskSession, unregisterDiskSession } from "./sessionAccess.ts";
 import { TornJsonlTailError } from "./jsonlRecords.ts";
@@ -20,7 +20,7 @@ import {
   type FileInfo,
   type JsonlSessionMetadata,
   type Session
-} from "@earendil-works/pi-agent-core/node";
+} from "@earendil-works/pi-agent-core-v4/node";
 
 import type { PiSessionSummary } from "../../../shared/agent/piSessionContract.ts";
 import { writeTextFileAtomically } from "../../atomicFile.ts";

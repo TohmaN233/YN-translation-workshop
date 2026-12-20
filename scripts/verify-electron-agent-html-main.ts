@@ -31,6 +31,7 @@ import { writeClipboardTextVerified } from "../src/main/clipboardText.ts";
 import { patchProjectState } from "../src/main/projectState.ts";
 import { registerAgentProviderIpc } from "../src/main/ipc/agentProviderHandlers.ts";
 import { registerAgentAssetIpc } from "../src/main/ipc/agentAssetHandlers.ts";
+import { registerAgentArtifactIpc } from "../src/main/ipc/agentArtifactHandlers.ts";
 import { registerAgentSessionIpc } from "../src/main/ipc/agentSessionHandlers.ts";
 import { getProviderPreset } from "../src/shared/agent/providerPresets.ts";
 import {
@@ -731,6 +732,7 @@ async function run(): Promise<void> {
   });
   registerAgentProviderIpc();
   registerAgentAssetIpc();
+  registerAgentArtifactIpc();
   ipcMain.handle("prompts:build", async (_event, args: unknown) => {
     return buildPrompt(args as Parameters<typeof buildPrompt>[0]);
   });
@@ -1619,7 +1621,7 @@ async function run(): Promise<void> {
   assert(!rowQuestion.includes(String(publishedInterface.context?.focusedLine?.source || "")), "Right-click question copied the whole source row instead of the user's selection");
   assert(!rowQuestion.includes(String(publishedInterface.context?.focusedLine?.translation || "")), "Right-click question copied translation text into the Pi transcript");
   await submitComposer(win, rowQuestion);
-  await waitFor(win, 'document.body.innerText.includes("已读取当前 YN 页面第 1 行及相邻上下文。")', 5_000);
+  await waitFor(win, 'document.body.innerText.includes("已读取当前 YN 页面第 1 行及相邻上下文。")');
   await waitFor(win, '!document.querySelector("#agentChatReactRoot .ynAgentInputStop")');
 
   await submitComposer(win, `读取这个项目外参考文件：${externalReferencePath}`);
@@ -2117,7 +2119,7 @@ async function run(): Promise<void> {
   await waitFor(win, 'document.body.innerText.includes("lost-task-dependency.txt") && document.body.innerText.includes("Restore this file")', 3_000);
   await waitFor(win, '!document.querySelector(".ynAgentInputStop, .ynAgentSubagentStop")', 2_000);
   assert(!continuedAfterFileLoss, "Required file loss bought a retry provider turn");
-  await capturePaintedWindow(win, path.join(root, "artifacts", "glossary-stop-2026-10-04", "electron-required-file.png"));
+  await capturePaintedWindow(win, path.join(artifactsDir, "electron-agent-native-required-file.png"));
   mark("required-file-loss-stopped");
 
   faux.setResponses([fauxAssistantMessage(fauxToolCall("verifyStopPublication", {}), { stopReason: "toolUse" })]);

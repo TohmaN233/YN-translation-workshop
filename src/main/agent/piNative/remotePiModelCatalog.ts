@@ -1,4 +1,5 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { getClientVersion } from "@earendil-works/pi-ai/utils/identity";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -7,6 +8,7 @@ import { writeTextFileAtomically } from "../../atomicFile.ts";
 
 const CACHE_VERSION = 1;
 const DEFAULT_CATALOG_BASE_URL = "https://pi.dev";
+const PI_CATALOG_CLIENT_VERSION = getClientVersion();
 const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 4_000;
 const MAX_CATALOG_BYTES = 2 * 1024 * 1024;
@@ -43,7 +45,9 @@ function cachePath(workspaceDir: string, providerId: string): string {
   if (!/^[a-z0-9][a-z0-9-]*$/iu.test(providerId)) {
     throw new Error(`Invalid Pi provider id for model catalog cache: ${providerId}`);
   }
-  return path.join(agentDataDir(workspaceDir), "pi-model-catalog", `${providerId}.json`);
+  // Pi serves a different catalog to each compatible client version. Its TTL
+  // and conditional request headers must be reused only within that version.
+  return path.join(agentDataDir(workspaceDir), "pi-model-catalog", PI_CATALOG_CLIENT_VERSION, `${providerId}.json`);
 }
 
 function isMissingFile(error: unknown): boolean {
@@ -192,7 +196,7 @@ async function refreshCatalog(
     const response = await fetcher(url, {
       headers: {
         accept: "application/json",
-        "user-agent": "pi/0.99.1 YN-translation-workshop",
+        "user-agent": `pi/${PI_CATALOG_CLIENT_VERSION} YN-translation-workshop`,
         ...(cached?.etag ? { "if-none-match": cached.etag } : {}),
         ...(cached?.lastModified ? { "if-modified-since": cached.lastModified } : {})
       },

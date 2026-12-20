@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { BACKGROUND_CONTEXT, validateCommittedWrites, type Context, type CommittedWrite } from "@earendil-works/pi-agent-core/node";
+import { BACKGROUND_CONTEXT, validateCommittedWrites, type Context, type CommittedWrite } from "@earendil-works/pi-agent-core-v4/node";
 
 export interface NativeJsonlHeader {
   kind: "header"; v: 4; storageVersion: 1; id: string; cwd: string; createdAt: number;

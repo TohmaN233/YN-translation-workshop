@@ -6,8 +6,8 @@ import {
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { stat } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/harness/context";
-import { StorageBackedSession, type Entry, type JsonlSessionMetadata, type Session } from "@earendil-works/pi-agent-core/node";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core-v4/harness/context";
+import { StorageBackedSession, type Entry, type JsonlSessionMetadata, type Session } from "@earendil-works/pi-agent-core-v4/node";
 import { decodeProjectPaths, encodeProjectPaths } from "../../projectPaths.ts";
 import {
   applyJsonDelta,

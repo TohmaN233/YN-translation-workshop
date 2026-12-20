@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {BACKGROUND_CONTEXT,MemorySessionRepo} from '@earendil-works/pi-agent-core/node';
+import {BACKGROUND_CONTEXT,MemorySessionRepo} from '@earendil-works/pi-agent-core-v4/node';
 import {createModels,fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai';
 import {PiSessionAgentRuntime} from '../../src/main/agent/piNative/sessionAgentRuntime.ts';
 import {createPiTranslationSubagentTools} from '../../src/main/agent/piNative/subagentRunner.ts';

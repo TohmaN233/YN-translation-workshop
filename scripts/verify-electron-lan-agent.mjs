@@ -27,7 +27,9 @@ try {
       "@earendil-works/pi-ai",
       "@earendil-works/pi-ai/*",
       "@earendil-works/pi-agent-core",
-      "@earendil-works/pi-agent-core/*"
+      "@earendil-works/pi-agent-core/*",
+
+      "@earendil-works/pi-agent-core-v4"
     ]
   });
   const result = await new Promise((resolve) => {

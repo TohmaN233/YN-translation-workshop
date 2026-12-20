@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixture = await mkdtemp(path.join(root, ".tmp-electron-agent-api-"));
 const evidenceDir = path.join(root, "artifacts", "agent-api"); await mkdir(evidenceDir, { recursive: true });
 const electron = path.join(root, "node_modules", "electron", "dist", "electron.exe");
-const external = ["pdfjs-dist", "pdfjs-dist/*", "pdf-lib", "@pdf-lib/fontkit", "@napi-rs/canvas", "electron", "electron-updater", "electron-updater/*", "extract-zip", "cheerio", "cheerio/*", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*"];
+const external = ["pdfjs-dist", "pdfjs-dist/*", "pdf-lib", "@pdf-lib/fontkit", "@napi-rs/canvas", "electron", "electron-updater", "electron-updater/*", "extract-zip", "cheerio", "cheerio/*", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*", "@earendil-works/pi-agent-core-v4"];
 const output = path.join(fixture, "main.mjs");
 await build({ absWorkingDir: root, entryPoints: ["scripts/verify-electron-agent-api-main.ts"], bundle: true,
   platform: "node", format: "esm", outfile: output, external,

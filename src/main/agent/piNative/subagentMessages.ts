@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@earendil-works/pi-agent-core/node";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 const MAX_SUBAGENT_CARD_SUMMARY_CHARS = 4_000;
 

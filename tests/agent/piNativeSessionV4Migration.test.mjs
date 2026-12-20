@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/harness/context";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core-v4/harness/context";
 import { PiSessionRepository } from "../../src/main/agent/piNative/sessionRepository.ts";
 import { appendSessionMessage, readSessionContext, readSessionEntries } from "../../src/main/agent/piNative/sessionAccess.ts";
 

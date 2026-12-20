@@ -9,7 +9,7 @@ const directory = process.env.YN_RECOVERY_VERIFY_OUTPUT_DIR
   ? path.resolve(root, process.env.YN_RECOVERY_VERIFY_OUTPUT_DIR)
   : path.join(root, "artifacts", "settlement-failure-2026-10-05", "electron");
 await mkdir(directory, { recursive: true });
-const external = ["electron", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*", "cheerio", "extract-zip"];
+const external = ["electron", "@earendil-works/pi-ai", "@earendil-works/pi-ai/*", "@earendil-works/pi-agent-core", "@earendil-works/pi-agent-core/*", "@earendil-works/pi-agent-core-v4", "cheerio", "extract-zip"];
 for (const [entry, name] of [["scripts/verify-electron-preservation-recovery-main.ts", "main.mjs"],
   ["tests/agent/piNativeTranslationAutomaticReviewRecovery.test.mjs", "recovery.mjs"],
   ["tests/agent/piNativePreservedGlossaryTerms.test.mjs", "terms.mjs"]]) {

@@ -68,6 +68,7 @@ await test("product pins aligned Pi runtime packages and validates remote catalo
   const productAiVersion = pkg.dependencies?.["@earendil-works/pi-ai"];
   assert.match(productAgentVersion, /^\d+\.\d+\.\d+$/);
   assert.equal(productAiVersion, productAgentVersion);
+  assert.match(pkg.dependencies?.["@earendil-works/pi-agent-core-v4"], /^npm:@earendil-works\/pi-agent-core@0\.\d+\.\d+$/u);
   const remoteCatalog = await source("src/main/agent/piNative/remotePiModelCatalog.ts");
   assert.match(remoteCatalog, /https:\/\/pi\.dev/);
   assert.match(remoteCatalog, /supportedApis\.has\(/);
@@ -82,7 +83,7 @@ await test("product parent and child runtimes are built on Pi core Agent and Pi 
   const childSupervisor = await source("src/main/agent/piNative/subagentSupervisor.ts");
   const nativeSource = `${service}\n${repository}\n${runtime}\n${childRunner}\n${childSupervisor}`;
   for (const required of [
-    "@earendil-works/pi-agent-core/node",
+    "@earendil-works/pi-agent-core-v4/node",
     "new Agent({",
     "convertToLlm,",
     "JsonlSessionRepo",
@@ -118,6 +119,7 @@ await test("product parent and child runtimes are built on Pi core Agent and Pi 
   }
   assert.equal(runtime.includes("NodeExecutionEnv"), false);
   assert.equal(childRunner.includes("NodeExecutionEnv"), false);
+  assert.match(runtime, /import\s*\{\s*Agent,[^}]*\}\s*from "@earendil-works\/pi-agent-core"/u);
   assert.match(runtime, /new Agent\(\{[\s\S]*?convertToLlm,/);
 });
 

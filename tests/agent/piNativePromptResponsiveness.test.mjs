@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall} from '@earendil-works/pi-ai';
 import {Type} from 'typebox';
-import {StorageBackedSession as Session} from '@earendil-works/pi-agent-core/node';
+import {StorageBackedSession as Session} from '@earendil-works/pi-agent-core-v4/node';
 import {PiNativeSessionService} from '../../src/main/agent/piNative/sessionService.ts';
 import {PiSessionRepository} from '../../src/main/agent/piNative/sessionRepository.ts';
 import {appendYnSessionHostState, createProofreadHostState, getYnHostStateLoadDiagnostics, loadYnSessionHostState, proofreadDocumentHostState} from '../../src/main/agent/piNative/proofreadSessionState.ts';

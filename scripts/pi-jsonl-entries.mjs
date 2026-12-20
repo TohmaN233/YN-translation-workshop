@@ -1,6 +1,6 @@
 import path from "node:path";
 import { realpath } from "node:fs/promises";
-import { BACKGROUND_CONTEXT, NodeExecutionEnv, validateCommittedWrites } from "@earendil-works/pi-agent-core/node";
+import { BACKGROUND_CONTEXT, NodeExecutionEnv, validateCommittedWrites } from "@earendil-works/pi-agent-core-v4/node";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const safeInteger = (value, minimum) => Number.isSafeInteger(value) && value >= minimum;

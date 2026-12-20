@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {Type} from 'typebox';
-import {BACKGROUND_CONTEXT} from '@earendil-works/pi-agent-core/node';
+import {BACKGROUND_CONTEXT} from '@earendil-works/pi-agent-core-v4/node';
 import {createModels,fauxProvider,fauxAssistantMessage,fauxToolCall,fauxText} from '@earendil-works/pi-ai';
 import {PiNativeSessionService} from '../../src/main/agent/piNative/sessionService.ts';
 import {PiSessionAgentRuntime} from '../../src/main/agent/piNative/sessionAgentRuntime.ts';

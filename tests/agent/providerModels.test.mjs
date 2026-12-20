@@ -69,8 +69,8 @@ await test("provider descriptor exposes Pi-style runtime capabilities", () => {
   assert.equal(chatgpt?.capabilities.authModes[0], "oauth");
   assert.equal(chatgpt?.capabilities.cacheStrategy, "prompt_cache_key");
   assert.equal(chatgpt?.capabilities.supportsReasoning, true);
-  assert.ok(listModelsForProvider("openai-chatgpt").some((model) => model.id === "gpt-5.5"));
-  for (const modelId of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]) {
+  assert.equal(chatgpt?.defaultModel, "gpt-6.2-sol");
+  for (const modelId of ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"]) {
     assert.ok(listModelsForProvider("openai-chatgpt").some((model) => model.id === modelId));
   }
   assert.ok(THINKING_LEVEL_OPTIONS.some((level) => level.id === "max"));
@@ -90,17 +90,22 @@ await test("provider descriptor exposes Pi-style runtime capabilities", () => {
   assert.equal(grok?.capabilities.supportsReasoning, true);
   assert.ok(listModelsForProvider("xai-grok", { piProviderId: "xai", model: "grok-4.6" }).some((model) => model.id === "grok-4.6"));
 
+  assert.equal(getProviderDescriptor("groq-api")?.defaultModel, "openai/gpt-oss-120b");
+  assert.ok(listModelsForProvider("groq-api").some((model) => model.id === "openai/gpt-oss-120b"));
+  assert.ok(listModelsForProvider("groq-api", { model: "llama-3.3-70b-versatile" }).some((model) => model.id === "llama-3.3-70b-versatile"));
+
   const xaiApi = getProviderDescriptor("xai-api");
   assert.deepEqual(xaiApi?.capabilities.authModes, ["api_key"]);
   assert.equal(xaiApi?.capabilities.supportsReasoning, false);
 });
 
 await test("thinking levels follow each model's official effort contract", () => {
-  const chatgpt = openaiCodexProvider().getModels().find((model) => model.id === "gpt-5.5");
+  const chatgpt = openaiCodexProvider().getModels().find((model) => model.id === "gpt-6.2-sol");
   assert.ok(chatgpt);
-  assert.deepEqual(listThinkingLevelsForModel(chatgpt), ["off", "minimal", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(listThinkingLevelsForModel(chatgpt), ["minimal", "low", "medium", "high", "xhigh", "max"]);
   assert.equal(resolveThinkingLevelForModel(chatgpt, "auto"), "medium");
   assert.equal(resolveThinkingLevelForModel(chatgpt, "high"), "high");
+  assert.equal(resolveThinkingLevelForModel(chatgpt, "max"), "max");
   assert.equal(modelShowsThinkingPicker(chatgpt), true);
 
   const grok46 = applyKnownThinkingContract({ id: "grok-4.6", reasoning: false });

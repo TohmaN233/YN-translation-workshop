@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { zstdDecompressSync } from "node:zlib";
+import piAgentPackage from "@earendil-works/pi-agent-core/package.json" with { type: "json" };
 
 import {
   createPiModelSelection,
@@ -12,6 +14,7 @@ import {
 import { readOAuthProfiles } from "../../src/main/agent/oauthProfilesStore.ts";
 import { readProviderConfig } from "../../src/main/agent/providerConfigStore.ts";
 import { writeProviderConfig } from "../../src/main/agent/providerConfigStore.ts";
+import { listThinkingLevelsForModel, resolveThinkingLevelForModel } from "../../src/shared/agent/thinkingLevels.ts";
 
 let passed = 0;
 let failed = 0;
@@ -548,9 +551,20 @@ await test("listing another provider's models does not refresh ChatGPT OAuth", a
   }
 });
 
-await test("official Pi catalog adds new same-runtime API models and reuses the durable cache", async () => {
+await test("official Pi catalog refresh uses the installed runtime version and leaves the legacy cache intact", async () => {
   const projectDir = await mkdtemp(path.join(os.tmpdir(), "tw-pi-remote-catalog-"));
   const originalFetch = globalThis.fetch;
+  const catalogDir = path.join(projectDir, ".translation-workshop", "agent", "pi-model-catalog");
+  const legacyCachePath = path.join(catalogDir, "openai-codex.json");
+  const legacyCache = JSON.stringify({
+    version: 1,
+    providerId: "openai-codex",
+    checkedAt: Date.now(),
+    etag: '"old-catalog"',
+    lastModified: "Thu, 01 Oct 2026 00:00:00 GMT",
+    models: []
+  });
+  const modelId = "fixture-codex-remote-model";
   let fetchCalls = 0;
   try {
     await writeProviderConfig(path.join(projectDir, ".translation-workshop"), {
@@ -571,13 +585,20 @@ await test("official Pi catalog adds new same-runtime API models and reuses the 
         }
       }
     });
-    globalThis.fetch = async (input) => {
+    await mkdir(catalogDir, { recursive: true });
+    await writeFile(legacyCachePath, legacyCache, "utf8");
+    globalThis.fetch = async (input, init) => {
       fetchCalls += 1;
       assert.equal(String(input), "https://pi.dev/api/models/providers/openai-codex");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("user-agent"), `pi/${piAgentPackage.version} YN-translation-workshop`);
+      assert.equal(headers.has("authorization"), false);
+      assert.equal(headers.has("if-none-match"), false);
+      assert.equal(headers.has("if-modified-since"), false);
       return new Response(JSON.stringify({
-        "gpt-6-astra": {
-          id: "gpt-6-astra",
-          name: "GPT-6 Astra",
+        [modelId]: {
+          id: modelId,
+          name: "Fixture remote model",
           api: "openai-codex-responses",
           provider: "openai-codex",
           baseUrl: "https://chatgpt.com/backend-api",
@@ -615,21 +636,97 @@ await test("official Pi catalog adds new same-runtime API models and reuses the 
     };
 
     const first = await listPiProviderModels(projectDir, "openai-chatgpt");
-    assert.ok(first.some((model) => model.id === "gpt-6-astra"));
+    assert.ok(first.some((model) => model.id === modelId));
     assert.equal(first.some((model) => model.id === "future-transport-model"), false);
+    assert.equal(await readFile(legacyCachePath, "utf8"), legacyCache);
     globalThis.fetch = async () => {
+      fetchCalls += 1;
       throw new Error("fresh Pi catalog cache should prevent another network request");
     };
     const second = await listPiProviderModels(projectDir, "openai-chatgpt");
-    assert.ok(second.some((model) => model.id === "gpt-6-astra"));
+    assert.ok(second.some((model) => model.id === modelId));
     const selection = await createPiModelSelection({
       workspaceDir: projectDir,
       providerId: "openai-chatgpt",
-      modelId: "gpt-6-astra"
+      modelId
     });
-    assert.equal(selection.model.id, "gpt-6-astra");
+    assert.equal(selection.model.id, modelId);
     assert.equal(selection.model.api, "openai-codex-responses");
     assert.equal(fetchCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(projectDir, { recursive: true, force: true });
+  }
+});
+
+await test("new Codex OAuth models use their native model and reasoning settings on the request", async () => {
+  const projectDir = await mkdtemp(path.join(os.tmpdir(), "tw-pi-codex-current-"));
+  const originalFetch = globalThis.fetch;
+  const account = "catalog-test";
+  const claims = Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: account } })).toString("base64url");
+  const accessToken = `e30.${claims}.fixture`;
+  try {
+    const providerId = "openai-chatgpt";
+    const workspaceDir = path.join(projectDir, ".translation-workshop");
+    const configPath = path.join(workspaceDir, "agent", "provider-config.json");
+    await writeProviderConfig(workspaceDir, {
+      activeProviderId: providerId,
+      providers: {
+        [providerId]: {
+          id: providerId,
+          type: "openai_compatible",
+          name: "ChatGPT (OAuth)",
+          baseUrl: "https://chatgpt.com/backend-api",
+          model: "gpt-5.5",
+          piProviderId: "openai-codex",
+          auth: { kind: "oauth", accessToken, expiresAt: new Date(Date.now() + 3_600_000).toISOString() }
+        }
+      }
+    });
+    const savedConfig = await readFile(configPath, "utf8");
+    globalThis.fetch = async (input) => {
+      assert.equal(String(input), "https://pi.dev/api/models/providers/openai-codex");
+      return new Response(null, { status: 404 });
+    };
+    const defaultSelection = await createPiModelSelection({ workspaceDir, providerId });
+    assert.equal(defaultSelection.model.id, "gpt-6.2-sol");
+    await assert.rejects(createPiModelSelection({ workspaceDir, providerId, modelId: "gpt-5.5" }), /gpt-5\.5 is unavailable/u);
+    assert.equal(await readFile(configPath, "utf8"), savedConfig, "a fallback for the retired preset must preserve saved credentials and settings");
+    for (const modelId of ["gpt-6.2-sol", "gpt-6.3-astra"]) {
+      const { models, model } = await createPiModelSelection({ workspaceDir: projectDir, providerId, modelId });
+      const levels = listThinkingLevelsForModel(model);
+      assert.ok(levels.includes("high") && levels.includes("max") && !levels.includes("off"));
+      for (const savedLevel of ["off", "high", "max"]) {
+        let request;
+        const result = await models.streamSimple(model, {
+          systemPrompt: "Translate.",
+          messages: [{ role: "user", content: "Hello", timestamp: 1 }]
+        }, {
+          transport: "sse",
+          reasoning: resolveThinkingLevelForModel(model, savedLevel),
+          maxRetries: 0,
+          fetch: async (_url, init) => {
+            const headers = new Headers(init.headers);
+            const bytes = Buffer.from(init.body);
+            const body = headers.get("content-encoding") === "zstd" ? zstdDecompressSync(bytes) : bytes;
+            request = { account: headers.get("chatgpt-account-id"), body: JSON.parse(body.toString("utf8")) };
+            const event = { type: "response.completed", response: { id: "fixture", status: "completed", output: [] } };
+            return new Response(`event: response.completed\ndata: ${JSON.stringify(event)}\n\n`, {
+              headers: { "Content-Type": "text/event-stream" }
+            });
+          }
+        }).result();
+        assert.notEqual(result.stopReason, "error", result.errorMessage);
+        assert.equal(request?.account, account);
+        assert.equal(request?.body.model, modelId);
+        const firstInput = request?.body.input[0];
+        assert.equal(firstInput?.role, "developer");
+        assert.match(JSON.stringify(firstInput.content), /Translate\./u);
+        assert.ok(levels.includes(request?.body.reasoning?.effort));
+        assert.notEqual(request.body.reasoning.effort, "minimal");
+        if (savedLevel !== "off") assert.equal(request.body.reasoning.effort, savedLevel);
+      }
+    }
   } finally {
     globalThis.fetch = originalFetch;
     await rm(projectDir, { recursive: true, force: true });

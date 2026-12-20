@@ -11,7 +11,7 @@ import {
   type Entry,
   type JsonValue,
   type Session
-} from "@earendil-works/pi-agent-core/node";
+} from "@earendil-works/pi-agent-core-v4/node";
 import type { IndexedJsonlStorage } from "./indexedJsonlStorage.ts";
 import path from "node:path";
 

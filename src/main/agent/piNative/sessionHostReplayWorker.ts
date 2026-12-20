@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core/harness/context";
-import { StorageBackedSession, type JsonlSessionMetadata } from "@earendil-works/pi-agent-core/node";
+import { BACKGROUND_CONTEXT } from "@earendil-works/pi-agent-core-v4/harness/context";
+import { StorageBackedSession, type JsonlSessionMetadata } from "@earendil-works/pi-agent-core-v4/node";
 import { IndexedJsonlStorage } from "./indexedJsonlStorage.ts";
 import { registerDiskSession, unregisterDiskSession } from "./sessionAccess.ts";
 import {

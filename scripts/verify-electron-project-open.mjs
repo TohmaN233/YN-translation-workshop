@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
 import electronPath from "electron";
@@ -11,6 +11,7 @@ const userDataDir = await mkdtemp(path.join(root, ".tmp-electron-project-open-us
 const mainPath = path.join(tempDir, "main.mjs");
 
 try {
+  await copyFile(path.join(root, "dist", "main", "lineReviewStateWorker.js"), path.join(tempDir, "lineReviewStateWorker.js"));
   await build({
     absWorkingDir: root,
     entryPoints: ["scripts/verify-electron-project-open-main.ts"],
@@ -87,6 +88,7 @@ try {
     || !result.stdout.includes('"characterBibleMarkdown":true')
     || !result.stdout.includes('"styleGuideLoaded":true')
     || !result.stdout.includes('"multiBrowserViewTabs":true')
+    || (process.platform !== "darwin" && !result.stdout.includes('"mainWindowCloseSavedReview":true'))
     || /ERR_ABORTED|Error occurred in handler/.test(result.stderr)
   ) {
     throw new Error("Electron project-open verifier failed.");

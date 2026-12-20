@@ -4,9 +4,9 @@ import path from "node:path";
 import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from "electron";
 import electronUpdater from "electron-updater";
 
+import { repositoryUrl } from "../shared/appLinks.ts";
 import { createUpdateController, type UpdateController, type UpdateDialogOptions } from "./updateController.ts";
 
-export const repositoryUrl = "https://github.com/TohmaN233/YN-translation-workshop";
 export const releasesUrl = `${repositoryUrl}/releases/latest`;
 
 const { autoUpdater } = electronUpdater;

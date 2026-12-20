@@ -1,3 +1,4 @@
+import { repositoryUrl } from "../appLinks.ts";
 import { buildLinePairs, paginateRows } from "./lineReview.ts";
 import { buildPrompt, promptAdvancedForSource, promptParameterDefaults, type PromptAdvancedOptions } from "./prompts.ts";
 import type { GlossaryEntry } from "./glossary.ts";
@@ -604,6 +605,19 @@ function workflowData(workflow: HtmlWorkflowOptions | undefined, initialTranslat
   };
 }
 
+const githubStarCss = `
+    .github-star:not([hidden]) { display:inline-flex; }
+    .github-star { align-items:center; gap:6px; min-height:36px; padding:6px 10px; border:1px solid #bfd2f3; border-radius:8px; background:#fff; color:#283351; font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap; }
+    .github-star:hover { background:#eef6ff; }
+    .github-star:focus-visible { outline:2px solid #224585; outline-offset:2px; }
+    .github-star span { font-size:16px; line-height:1; }
+`;
+
+function githubStarLink(locale: UiLocale): string {
+  const label = locale === "zh-CN" ? "GitHub 点星" : "Star on GitHub";
+  return `<a class="github-star" href="${repositoryUrl}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">☆</span>${label}</a>`;
+}
+
 function animeThemeCss(mode: "line" | "proposal"): string {
   const layout = mode === "line"
     ? `
@@ -650,6 +664,7 @@ function animeThemeCss(mode: "line" | "proposal"): string {
     .app aside > label { display:block; margin-top:10px; color:var(--muted); font-size:13px; font-weight:700; }
     .app aside > input,.app aside > select { display:block; width:100%; margin-top:4px; }
     main { min-width:0; padding:24px 26px 68px; }
+    .proposal-top-actions { display:flex; justify-content:end; margin-bottom:14px; }
     .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0; }
     .btn.primary,.btn.accept.active { background:linear-gradient(135deg,var(--mint),var(--sky)); color:#15324b; border-color:#8fd9d5; } .btn.reject.active { background:#ff8d9f; color:#fff; border-color:#ff8d9f; } .btn.manual.active { background:#f5bb4d; color:#3a2a00; border-color:#f5bb4d; }
     .cards { display:grid; gap:14px; }
@@ -1032,7 +1047,7 @@ export function renderBatchLineReviewIndexHtml(options: BatchLineReviewIndexOpti
     :root { --bg:#eef8ff; --panel:#ffffffea; --ink:#26324d; --muted:#6d7896; --line:#cfe0f5; --sky:#72d3ff; --night:#2d5d9f; --ok:#74d6b7; --warn:#ffca6b; --bad:#ff9db9; }
     * { box-sizing:border-box; }
     body { margin:0; min-height:100vh; color:var(--ink); font-family:"Microsoft YaHei","Noto Sans CJK SC","Segoe UI",system-ui,sans-serif; background:linear-gradient(180deg,#eef8ff,#f8fcff 56%,#e5f4ff); }
-    header { position:sticky; top:0; z-index:2; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:center; padding:14px 18px; color:white; background:linear-gradient(100deg,var(--night),#344b9a 46%,var(--sky)); box-shadow:0 8px 24px rgba(95,111,191,.22); }
+    header { position:sticky; top:0; z-index:2; display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:12px; align-items:center; padding:14px 18px; color:white; background:linear-gradient(100deg,var(--night),#344b9a 46%,var(--sky)); box-shadow:0 8px 24px rgba(95,111,191,.22); }
     h1 { margin:0; font-size:18px; line-height:1.35; letter-spacing:0; }
     select,button { min-height:36px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); padding:7px 10px; font:inherit; }
     button { cursor:pointer; }
@@ -1042,13 +1057,18 @@ export function renderBatchLineReviewIndexHtml(options: BatchLineReviewIndexOpti
     .batchWriteStatus { min-width:0; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
     .batchWriteStatus.error { color:#a52850; }
     iframe { width:100%; height:100%; border:0; background:#fff; }
-    @media (max-width: 960px) { header { grid-template-columns:1fr; } }
+    ${githubStarCss}
+    @media (max-width: 960px) {
+      header { grid-template-columns:minmax(0,1fr) auto; }
+      header label { grid-row:2; grid-column:1 / -1; }
+    }
   </style>
 </head>
 <body>
   <header>
     <h1>${escapeHtml(options.title)}</h1>
     <label>${t.chooseFile} <select id="fileSelect">${options.files.map((file, index) => `<option value="${index}">${escapeHtml(file.sourceName)}</option>`).join("")}</select></label>
+    ${githubStarLink(locale)}
   </header>
   <main>
     <section class="viewer">
@@ -1166,6 +1186,8 @@ export function renderLineReviewHtml(options: LineReviewHtmlOptions): string {
   <style>${animeThemeCss("line")}</style>
   <style>${animeThemeCss("line")}</style>
   <style>
+    ${githubStarCss}
+    @media (max-width: 900px) { .toolbar > .github-star { margin-inline-start:auto; } }
     .yn-agent-row-menu { position:fixed; z-index:10000; min-width:210px; padding:4px; border:1px solid var(--border); border-radius:6px; background:var(--panel-bg); box-shadow:0 12px 28px rgba(15,23,42,.18); }
     .yn-agent-row-menu button { width:100%; border:0; background:transparent; padding:8px 10px; text-align:left; color:var(--text); }
     .yn-agent-row-menu button:hover { background:color-mix(in srgb, var(--sky) 18%, transparent); }
@@ -1191,6 +1213,7 @@ export function renderLineReviewHtml(options: LineReviewHtmlOptions): string {
       <button id="glossaryDrawerToggle" type="button">${t.glossaryOpen ?? "Glossary"}</button>
       ${characterBibleTableButton(locale)}
       ${themeControlsHtml(t)}
+      ${githubStarLink(locale)}
     </div>
   </header>
   ${glossaryToolsHtml(t, workflow.glossaryEntries)}
@@ -1219,6 +1242,7 @@ export function renderLineReviewHtml(options: LineReviewHtmlOptions): string {
 function lineReviewScript(): string {
   return String.raw`
 const data = JSON.parse(document.getElementById("reviewData").textContent);
+if (window !== window.top) document.querySelector(".github-star").hidden = true;
 let resolveLineReviewReady;
 let rejectLineReviewReady;
 window.translationWorkshopLineReviewReady = new Promise((resolve, reject) => {
@@ -4828,7 +4852,7 @@ export function renderProposalReviewHtml(options: ProposalReviewHtmlOptions): st
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="translation-workshop-proposal-review" content="${PROPOSAL_REVIEW_PROTOCOL_MARKER}">
   <title>${escapeHtml(options.title)}</title>
-  <style>${animeThemeCss("proposal")}</style>
+  <style>${animeThemeCss("proposal")}${githubStarCss}</style>
 </head>
 <body class="anime-workbench proposal-review">
   <div class="proposal-review-shell">
@@ -4876,7 +4900,10 @@ export function renderProposalReviewHtml(options: ProposalReviewHtmlOptions): st
       <p class="subtle" id="proposalStatus"></p>
       <button class="btn primary" id="export">${t.exportJson}</button>
     </aside>
-    <main><section id="cards" class="cards"></section></main>
+    <main>
+      <div class="proposal-top-actions">${githubStarLink(locale)}</div>
+      <section id="cards" class="cards"></section>
+    </main>
   </div>
   ${agentChatEmbedHtml(t)}
   </div>

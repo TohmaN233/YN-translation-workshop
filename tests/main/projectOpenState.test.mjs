@@ -71,14 +71,14 @@ await test("project review discovery chooses the newest line and proposal HTML i
   }
 });
 
-await test("project review discovery ignores nested batch children on the project-open hot path", async () => {
+await test("project review discovery restores a built-in batch index without reopening its nested children", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "yn-project-open-nested-"));
   const workspaceDir = path.join(root, ".translation-workshop");
   const htmlDir = path.join(workspaceDir, "html");
-  const batchDir = path.join(htmlDir, "line-review-batch-fixture");
+  const batchDir = path.join(htmlDir, "builtin-fixture-session");
   try {
     await mkdir(batchDir, { recursive: true });
-    const batchIndex = path.join(htmlDir, "line-review-batch-newest.html");
+    const batchIndex = path.join(htmlDir, "builtin-fixture-session.html");
     const nestedChild = path.join(batchDir, "line-review-child.html");
     await Promise.all([
       writeFile(batchIndex, '<script id="batchData" type="application/json">{}</script>', "utf8"),

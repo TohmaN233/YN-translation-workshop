@@ -59,7 +59,7 @@ export async function discoverProjectReviewTargets(workspaceDir: string): Promis
   }
   await Promise.all(entries.map(async (entry) => {
     if (!entry.isFile()) return;
-    const isLineReview = /^line-review.*\.html$/i.test(entry.name);
+    const isLineReview = /^(?:line-review.*|builtin-[a-z0-9_-]+)\.html$/i.test(entry.name);
     const isProposalReview = /^proposal-review.*\.html$/i.test(entry.name);
     if (!isLineReview && !isProposalReview) return;
     const fullPath = path.join(htmlDir, entry.name);

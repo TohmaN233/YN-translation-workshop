@@ -137,7 +137,8 @@ import {
   listAgentConfiguredModels,
   saveAgentProviderConfig
 } from "./ipc/agentProviderHandlers.ts";
-import { checkForUpdatesManually, initializeAutoUpdates, repositoryUrl, scheduleStartupUpdateCheck } from "./updateService.ts";
+import { repositoryUrl } from "../shared/appLinks.ts";
+import { checkForUpdatesManually, initializeAutoUpdates, scheduleStartupUpdateCheck } from "./updateService.ts";
 import { createAgentApi, AgentApiError, agentApiError, assertAgentApiTaskSession, settleAgentApiWorkspace, type AgentApiModel } from "./agentApi.ts";
 import { serveAgentApiStdio } from "./agentApiStdio.ts";
 import { connectAgentApiPipe } from "./agentApiTransport.ts";
@@ -2848,6 +2849,12 @@ async function createWindow(): Promise<BrowserWindow> {
   });
 
   mainAppWindow = win;
+  if (process.platform !== "darwin") {
+    win.on("close", (event) => {
+      event.preventDefault();
+      if (!desktopQuitPending) app.quit();
+    });
+  }
   win.on("closed", () => {
     if (mainAppWindow === win) {
       mainAppWindow = undefined;
@@ -3273,6 +3280,11 @@ async function finishLoadingHtmlViewerTab(targetPath: string, outputDir?: string
         backgroundThrottling: !electronVerificationHeadless,
         offscreen: electronVerificationOffscreen
       }
+    });
+    view.webContents.setWindowOpenHandler(({ url }) => {
+      if (url !== repositoryUrl) return { action: "allow" };
+      void shell.openExternal(repositoryUrl).catch((error) => console.error("[html-viewer] Failed to open GitHub", error));
+      return { action: "deny" };
     });
     tab = { filePath, hash, title: path.basename(filePath), view, workspaceDir };
     htmlViewerTabs.set(key, tab);

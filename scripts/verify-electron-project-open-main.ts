@@ -1,21 +1,23 @@
 import { readProjectState } from "../src/main/projectState.ts";
 import { app, BrowserWindow, dialog, type BrowserView, type OpenDialogOptions } from "electron";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { lineReviewSidecarStatePath } from "../src/main/batchLineReviewTxt.ts";
 import { renderLineReviewHtml, renderProposalReviewHtml } from "../src/shared/core/html.ts";
 import type { ReviewProposal } from "../src/shared/core/reviewReport.ts";
 
 const root = process.cwd();
-const outputDir = await mkdtemp(path.join(os.tmpdir(), "yn-electron-project-open-"));
-const activeOutputDir = await mkdtemp(path.join(os.tmpdir(), "yn-electron-active-project-"));
+const fixtureDir = path.dirname(fileURLToPath(import.meta.url));
+const outputDir = await mkdtemp(path.join(fixtureDir, "project-"));
+const activeOutputDir = await mkdtemp(path.join(fixtureDir, "active-project-"));
 const workspaceDir = path.join(outputDir, ".translation-workshop");
 const htmlDir = path.join(workspaceDir, "html");
 const sourcePath = path.join(outputDir, "source.txt");
-const lineReviewPath = path.join(htmlDir, "line-review-newest.html");
-const oldLineReviewPath = path.join(htmlDir, "line-review-old.html");
+const lineReviewPath = path.join(htmlDir, "builtin-latest-fixture-session.html");
+const oldLineReviewPath = path.join(htmlDir, "builtin-older-fixture-session.html");
 const proposalReviewPath = path.join(htmlDir, "proposal-review-newest.html");
 const oldProposalReviewPath = path.join(htmlDir, "proposal-review-old.html");
 const reportPath = path.join(outputDir, "report.json");
@@ -761,6 +763,33 @@ async function run(): Promise<void> {
     tabCount: viewerWindow.getBrowserViews().length,
     firstInteractiveMs: Math.round(firstInteractiveMs)
   }));
+
+  if (process.platform !== "darwin") {
+    const finalDraft = "Save this pending edit when the main window closes.";
+    await activeView.webContents.executeJavaScript(`(() => {
+      const editor = document.querySelector('#rows .target');
+      if (!editor?.isContentEditable) throw new Error('The line review is not editable');
+      editor.textContent = ${JSON.stringify(finalDraft)};
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const sidecarPath = lineReviewSidecarStatePath(lineReviewPath, outputDir);
+    await new Promise<never>((_resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Closing the main window did not exit the app with the review window open.")), 8_000);
+      app.once("quit", (_event, code) => {
+        clearTimeout(timer);
+        if (code !== 0) return;
+        try {
+          const saved = JSON.parse(readFileSync(sidecarPath, "utf8"));
+          if (Object.values(saved.edits ?? {}).includes(finalDraft)) {
+            console.log(JSON.stringify({ mainWindowCloseSavedReview: true }));
+          }
+        } catch (error) {
+          console.error("Could not read the draft saved on main window close", error);
+        }
+      });
+      mainWindow.close();
+    });
+  }
 }
 
 async function runWithTimeout(): Promise<void> {
